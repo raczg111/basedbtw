@@ -92,11 +92,11 @@ export function ImageStretcher() {
         </div>
       )}
 
-      <div className="flex min-h-80 items-center justify-center overflow-auto rounded-xl border border-border bg-muted/40 p-4">
+      <div className="flex min-h-80 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/40 p-4">
         {!file ? <p className="text-muted-foreground">Your picture or video will show here</p> : file.video ? (
-          <video ref={media} src={file.url} controls loop className="max-w-none object-fill" style={{ width: `${W}px`, height: `${H}px` }} />
+          <video ref={media} src={file.url} controls loop className="max-w-none object-fill" style={{ width: `min(100%, ${W}px, calc(70vh * ${W / H}))`, aspectRatio: `${W} / ${H}`, height: "auto" }} />
         ) : (
-          <img ref={media} src={file.url} alt="Uploaded" className="max-w-none object-fill" style={{ width: `${W}px`, height: `${H}px` }} />
+          <img ref={media} src={file.url} alt="Uploaded" className="max-w-none object-fill" style={{ width: `min(100%, ${W}px, calc(70vh * ${W / H}))`, aspectRatio: `${W} / ${H}`, height: "auto" }} />
         )}
       </div>
     </div>
