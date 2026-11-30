@@ -29,4 +29,4 @@ use the editor.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
 
-- Image/song tools are fully client-side (object URLs + Web Audio); no backend needed.
+- Image/song tools are fully client-side (object URLs, Web Audio, and FFmpeg WASM); no backend needed.

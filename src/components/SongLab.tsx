@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { DropZone } from "./DropZone";
 import { Slider } from "./ImageStretcher";
-import { downloadBlob, record } from "./download";
+import { deliverFile } from "./download";
+import { exportSong, type ExportedFile } from "@/lib/media-export";
 
 const CHARACTERS = ["Soft", "Hard", "Fuzz", "Fold"] as const;
 type Character = (typeof CHARACTERS)[number];
@@ -26,12 +27,13 @@ const fmt = (s: number, ms = false) => {
   return `${m}:${ms ? r.toFixed(3).padStart(6, "0") : String(Math.floor(r)).padStart(2, "0")}`;
 };
 
-type Graph = { ctx: AudioContext; shaper: WaveShaperNode; tone: BiquadFilterNode; wet: GainNode; dry: GainNode; aL: AnalyserNode; aR: AnalyserNode; dest: MediaStreamAudioDestinationNode };
+type Graph = { ctx: AudioContext; shaper: WaveShaperNode; tone: BiquadFilterNode; wet: GainNode; dry: GainNode; aL: AnalyserNode; aR: AnalyserNode };
 
 export function SongLab() {
   const audio = useRef<HTMLAudioElement>(null);
   const graph = useRef<Graph | null>(null);
-  const [name, setName] = useState("");
+  const exportVersion = useRef(0);
+  const [source, setSource] = useState<File | null>(null);
   const [url, setUrl] = useState("");
   const [playing, setPlaying] = useState(false);
   const [t, setT] = useState(0);
@@ -44,6 +46,10 @@ export function SongLab() {
   const [mix, setMix] = useState(74);
   const [ch, setCh] = useState<Character>("Soft");
   const [lvl, setLvl] = useState({ L: -60, R: -60 });
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [ready, setReady] = useState<ExportedFile | null>(null);
+  const [error, setError] = useState("");
 
   const ensureGraph = () => {
     if (graph.current || !audio.current) return;
@@ -55,10 +61,9 @@ export function SongLab() {
     const split = ctx.createChannelSplitter(2), aL = ctx.createAnalyser(), aR = ctx.createAnalyser();
     src.connect(dry).connect(out);
     src.connect(shaper).connect(toneF).connect(wet).connect(out);
-    const dest = ctx.createMediaStreamDestination();
-    out.connect(ctx.destination); out.connect(split); out.connect(dest);
+    out.connect(ctx.destination); out.connect(split);
     split.connect(aL, 0); split.connect(aR, 1);
-    graph.current = { ctx, shaper, tone: toneF, wet, dry, aL, aR, dest };
+    graph.current = { ctx, shaper, tone: toneF, wet, dry, aL, aR };
   };
 
   useEffect(() => {
@@ -83,13 +88,37 @@ export function SongLab() {
     loop(); return () => cancelAnimationFrame(id);
   }, [playing]);
 
-  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    exportVersion.current += 1;
+    setReady(null);
+    setProgress(0);
+    setError("");
+  }, [source, speed, pitch, on, drive, tone, mix, ch]);
+
   const save = async () => {
-    const a = audio.current; if (!a || !url) return;
-    ensureGraph(); const g = graph.current!; await g.ctx.resume();
-    a.pause(); a.currentTime = 0; setBusy(true);
-    const rec = record(g.dest.stream, "audio/webm", () => { void a.play(); }, (b) => { setBusy(false); downloadBlob(b, (name.replace(/\.[^.]+$/, "") || "song") + "-edited.webm"); });
-    a.onended = () => { a.onended = null; rec.stop(); };
+    if (!source) return;
+    const version = exportVersion.current;
+    setBusy(true);
+    setReady(null);
+    setError("");
+    try {
+      const result = await exportSong(source, {
+        speed,
+        pitchChanges: pitch,
+        distortion: on,
+        drive,
+        tone,
+        mix,
+        character: ch,
+      }, (value) => {
+        if (exportVersion.current === version) setProgress(value);
+      });
+      if (exportVersion.current === version) setReady(result);
+    } catch (cause) {
+      if (exportVersion.current === version) setError(cause instanceof Error ? cause.message : "The export failed. Please try another song.");
+    } finally {
+      if (exportVersion.current === version) setBusy(false);
+    }
   };
 
   const toggle = async () => {
@@ -100,7 +129,7 @@ export function SongLab() {
 
   return (
     <div className="space-y-6">
-      <DropZone accept="audio/*" label={name ? `Loaded: ${name} — drop another song to replace` : "Drop a song file here, or click to choose"} onFile={(f) => { if (url) URL.revokeObjectURL(url); setUrl(URL.createObjectURL(f)); setName(f.name); setT(0); }} />
+      <DropZone accept="audio/*" label={source ? `Loaded: ${source.name} — drop another song to replace` : "Drop a song file here, or click to choose"} onFile={(file) => { if (url) URL.revokeObjectURL(url); setSource(file); setUrl(URL.createObjectURL(file)); setT(0); }} />
       <audio ref={audio} src={url || undefined} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onLoadedMetadata={(e) => setDur(e.currentTarget.duration)} onTimeUpdate={(e) => setT(e.currentTarget.currentTime)} />
 
       <div className="rounded-xl border border-border bg-card p-4">
@@ -122,7 +151,23 @@ export function SongLab() {
         </div>
       </div>
 
-      {url && <button onClick={save} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Recording song… (plays to the end)" : "Download edited song"}</button>}
+      {source && (
+        <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+          <div className="flex flex-wrap gap-3">
+            <button onClick={() => void save()} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Converting song…" : "Export MP3"}</button>
+            {ready && <button onClick={() => void deliverFile(ready.blob, ready.filename)} className="rounded-lg bg-accent px-5 py-3 font-bold text-accent-foreground">Download MP3</button>}
+          </div>
+          {busy && (
+            <div className="space-y-2" aria-live="polite">
+              <progress className="h-2 w-full accent-primary" max={1} value={progress} aria-label="Song export progress" />
+              <p className="text-sm text-muted-foreground">Converting directly — {Math.round(progress * 100)}%. You don't need to play the song.</p>
+            </div>
+          )}
+          {ready && <p className="text-sm text-muted-foreground" aria-live="polite">Your MP3 is ready: {ready.filename}</p>}
+          {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+        </div>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
         <Slider label="Speed" value={speed} set={setSpeed} min={25} max={300} />
         <button onClick={() => setPitch(!pitch)} aria-pressed={pitch} className={`h-full rounded-lg border px-6 py-3 font-bold tracking-widest ${pitch ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-muted-foreground"}`}>PITCH {pitch ? "ON" : "OFF"}</button>

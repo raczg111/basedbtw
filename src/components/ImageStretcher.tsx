@@ -1,40 +1,97 @@
 import { useEffect, useRef, useState } from "react";
-import { downloadBlob, record } from "./download";
+import { deliverFile } from "./download";
 import { DropZone } from "./DropZone";
+import { exportVideo, type ExportedFile } from "@/lib/media-export";
+
+type MediaFile = { url: string; video: boolean; source: File };
 
 export function ImageStretcher() {
-  const [file, setFile] = useState<{ url: string; video: boolean } | null>(null);
+  const [file, setFile] = useState<MediaFile | null>(null);
   const [w, setW] = useState(100);
   const [h, setH] = useState(100);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [ready, setReady] = useState<ExportedFile | null>(null);
+  const [error, setError] = useState("");
   const media = useRef<HTMLImageElement & HTMLVideoElement>(null);
-  const W = Math.round(w * 4), H = Math.round(h * 2.4);
+  const exportVersion = useRef(0);
+  const W = Math.round(w * 4), H = Math.max(2, Math.round(h * 1.2) * 2);
 
-  const save = () => {
-    const el = media.current; if (!el || !file) return;
-    const c = document.createElement("canvas"); c.width = W; c.height = H;
-    const g = c.getContext("2d")!;
-    if (!file.video) { g.drawImage(el, 0, 0, W, H); c.toBlob((b) => b && downloadBlob(b, "stretched.png"), "image/png"); return; }
-    setBusy(true);
-    const v = el; v.loop = false; v.currentTime = 0;
-    const stream = c.captureStream(30);
-    const vs = (v as unknown as { captureStream?: () => MediaStream }).captureStream?.();
-    vs?.getAudioTracks().forEach((t) => stream.addTrack(t));
-    let id = 0;
-    const draw = () => { g.drawImage(v, 0, 0, W, H); id = requestAnimationFrame(draw); };
-    const rec = record(stream, "video/webm", () => { draw(); void v.play(); }, (b) => { cancelAnimationFrame(id); v.loop = true; setBusy(false); downloadBlob(b, "stretched.webm"); });
-    v.onended = () => { v.onended = null; rec.stop(); };
-  };
+  useEffect(() => {
+    exportVersion.current += 1;
+    setReady(null);
+    setProgress(0);
+    setError("");
+  }, [file, w, h]);
+
   useEffect(() => () => { if (file) URL.revokeObjectURL(file.url); }, [file]);
+
+  const save = async () => {
+    const el = media.current;
+    if (!el || !file) return;
+    const version = exportVersion.current;
+    setBusy(true);
+    setError("");
+    setReady(null);
+
+    try {
+      if (!file.video) {
+        const canvas = document.createElement("canvas");
+        canvas.width = W;
+        canvas.height = H;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Your browser could not prepare this picture.");
+        context.drawImage(el, 0, 0, W, H);
+        const blob = await new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob((result) => result ? resolve(result) : reject(new Error("The picture could not be exported.")), "image/png");
+        });
+        await deliverFile(blob, `${file.source.name.replace(/\.[^.]+$/, "") || "picture"}-stretched.png`);
+        return;
+      }
+
+      const result = await exportVideo(file.source, W, H, (value) => {
+        if (exportVersion.current === version) setProgress(value);
+      });
+      if (exportVersion.current === version) setReady(result);
+    } catch (cause) {
+      if (exportVersion.current === version) setError(cause instanceof Error ? cause.message : "The export failed. Please try another file.");
+    } finally {
+      if (exportVersion.current === version) setBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
-      <DropZone accept="image/*,video/*" label="Drop a picture or video here, or click to choose" onFile={(f) => { setFile({ url: URL.createObjectURL(f), video: f.type.startsWith("video") }); setW(100); setH(100); }} />
+      <DropZone accept="image/*,video/*" label="Drop a picture or video here, or click to choose" onFile={(source) => { setFile({ url: URL.createObjectURL(source), video: source.type.startsWith("video"), source }); setW(100); setH(100); }} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Slider label="Width" value={w} set={setW} />
         <Slider label="Height" value={h} set={setH} />
       </div>
-      {file && <button onClick={save} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Recording video… (plays to the end)" : file.video ? "Download video" : "Download picture"}</button>}
+
+      {file && (
+        <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+          <p className="text-sm font-medium">Output resolution: <span className="font-mono text-primary">{W} × {H} px</span></p>
+          <div className="flex flex-wrap gap-3">
+            <button onClick={() => void save()} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">
+              {busy ? (file.video ? "Converting video…" : "Preparing picture…") : file.video ? "Export MP4" : "Download PNG"}
+            </button>
+            {ready && (
+              <button onClick={() => void deliverFile(ready.blob, ready.filename)} className="rounded-lg bg-accent px-5 py-3 font-bold text-accent-foreground">
+                Download MP4
+              </button>
+            )}
+          </div>
+          {busy && file.video && (
+            <div className="space-y-2" aria-live="polite">
+              <progress className="h-2 w-full accent-primary" max={1} value={progress} aria-label="Video export progress" />
+              <p className="text-sm text-muted-foreground">Converting directly — {Math.round(progress * 100)}%. You don't need to play the video.</p>
+            </div>
+          )}
+          {ready && <p className="text-sm text-muted-foreground" aria-live="polite">Your MP4 is ready: {ready.filename}</p>}
+          {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+        </div>
+      )}
+
       <div className="flex min-h-80 items-center justify-center overflow-auto rounded-xl border border-border bg-muted/40 p-4">
         {!file ? <p className="text-muted-foreground">Your picture or video will show here</p> : file.video ? (
           <video ref={media} src={file.url} controls loop className="max-w-none object-fill" style={{ width: `${W}px`, height: `${H}px` }} />
