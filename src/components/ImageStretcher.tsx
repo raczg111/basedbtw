@@ -1,10 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { downloadBlob, record } from "./download";
 import { DropZone } from "./DropZone";
 
 export function ImageStretcher() {
   const [file, setFile] = useState<{ url: string; video: boolean } | null>(null);
   const [w, setW] = useState(100);
   const [h, setH] = useState(100);
+  const [busy, setBusy] = useState(false);
+  const media = useRef<HTMLImageElement & HTMLVideoElement>(null);
+  const W = Math.round(w * 4), H = Math.round(h * 2.4);
+
+  const save = () => {
+    const el = media.current; if (!el || !file) return;
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d")!;
+    if (!file.video) { g.drawImage(el, 0, 0, W, H); c.toBlob((b) => b && downloadBlob(b, "stretched.png"), "image/png"); return; }
+    setBusy(true);
+    const v = el; v.loop = false; v.currentTime = 0;
+    const stream = c.captureStream(30);
+    const vs = (v as unknown as { captureStream?: () => MediaStream }).captureStream?.();
+    vs?.getAudioTracks().forEach((t) => stream.addTrack(t));
+    let id = 0;
+    const draw = () => { g.drawImage(v, 0, 0, W, H); id = requestAnimationFrame(draw); };
+    const rec = record(stream, "video/webm", () => { draw(); void v.play(); }, (b) => { cancelAnimationFrame(id); v.loop = true; setBusy(false); downloadBlob(b, "stretched.webm"); });
+    v.onended = () => { v.onended = null; rec.stop(); };
+  };
   useEffect(() => () => { if (file) URL.revokeObjectURL(file.url); }, [file]);
 
   return (
@@ -14,11 +34,12 @@ export function ImageStretcher() {
         <Slider label="Width" value={w} set={setW} />
         <Slider label="Height" value={h} set={setH} />
       </div>
+      {file && <button onClick={save} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Recording video… (plays to the end)" : file.video ? "Download video" : "Download picture"}</button>}
       <div className="flex min-h-80 items-center justify-center overflow-auto rounded-xl border border-border bg-muted/40 p-4">
         {!file ? <p className="text-muted-foreground">Your picture or video will show here</p> : file.video ? (
-          <video src={file.url} controls loop className="max-w-none object-fill" style={{ width: `${w * 4}px`, height: `${h * 2.4}px` }} />
+          <video ref={media} src={file.url} controls loop className="max-w-none object-fill" style={{ width: `${W}px`, height: `${H}px` }} />
         ) : (
-          <img src={file.url} alt="Uploaded" className="max-w-none object-fill" style={{ width: `${w * 4}px`, height: `${h * 2.4}px` }} />
+          <img ref={media} src={file.url} alt="Uploaded" className="max-w-none object-fill" style={{ width: `${W}px`, height: `${H}px` }} />
         )}
       </div>
     </div>

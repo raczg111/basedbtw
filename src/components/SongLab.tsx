@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DropZone } from "./DropZone";
 import { Slider } from "./ImageStretcher";
+import { downloadBlob, record } from "./download";
 
 const CHARACTERS = ["Soft", "Hard", "Fuzz", "Fold"] as const;
 type Character = (typeof CHARACTERS)[number];
@@ -25,7 +26,7 @@ const fmt = (s: number, ms = false) => {
   return `${m}:${ms ? r.toFixed(3).padStart(6, "0") : String(Math.floor(r)).padStart(2, "0")}`;
 };
 
-type Graph = { ctx: AudioContext; shaper: WaveShaperNode; tone: BiquadFilterNode; wet: GainNode; dry: GainNode; aL: AnalyserNode; aR: AnalyserNode };
+type Graph = { ctx: AudioContext; shaper: WaveShaperNode; tone: BiquadFilterNode; wet: GainNode; dry: GainNode; aL: AnalyserNode; aR: AnalyserNode; dest: MediaStreamAudioDestinationNode };
 
 export function SongLab() {
   const audio = useRef<HTMLAudioElement>(null);
@@ -54,9 +55,10 @@ export function SongLab() {
     const split = ctx.createChannelSplitter(2), aL = ctx.createAnalyser(), aR = ctx.createAnalyser();
     src.connect(dry).connect(out);
     src.connect(shaper).connect(toneF).connect(wet).connect(out);
-    out.connect(ctx.destination); out.connect(split);
+    const dest = ctx.createMediaStreamDestination();
+    out.connect(ctx.destination); out.connect(split); out.connect(dest);
     split.connect(aL, 0); split.connect(aR, 1);
-    graph.current = { ctx, shaper, tone: toneF, wet, dry, aL, aR };
+    graph.current = { ctx, shaper, tone: toneF, wet, dry, aL, aR, dest };
   };
 
   useEffect(() => {
@@ -80,6 +82,15 @@ export function SongLab() {
     const loop = () => { const g = graph.current; if (g) setLvl({ L: db(g.aL), R: db(g.aR) }); if (audio.current) setT(audio.current.currentTime); id = requestAnimationFrame(loop); };
     loop(); return () => cancelAnimationFrame(id);
   }, [playing]);
+
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    const a = audio.current; if (!a || !url) return;
+    ensureGraph(); const g = graph.current!; await g.ctx.resume();
+    a.pause(); a.currentTime = 0; setBusy(true);
+    const rec = record(g.dest.stream, "audio/webm", () => { void a.play(); }, (b) => { setBusy(false); downloadBlob(b, (name.replace(/\.[^.]+$/, "") || "song") + "-edited.webm"); });
+    a.onended = () => { a.onended = null; rec.stop(); };
+  };
 
   const toggle = async () => {
     const a = audio.current; if (!a || !url) return;
@@ -111,6 +122,7 @@ export function SongLab() {
         </div>
       </div>
 
+      {url && <button onClick={save} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Recording song… (plays to the end)" : "Download edited song"}</button>}
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
         <Slider label="Speed" value={speed} set={setSpeed} min={25} max={300} />
         <button onClick={() => setPitch(!pitch)} aria-pressed={pitch} className={`h-full rounded-lg border px-6 py-3 font-bold tracking-widest ${pitch ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-muted-foreground"}`}>PITCH {pitch ? "ON" : "OFF"}</button>
