@@ -1,4 +1,5 @@
 import type { FFmpeg } from "@ffmpeg/ffmpeg";
+import ffmpegWasmAsset from "@/assets/ffmpeg-core.wasm.asset.json";
 
 export type ExportProgress = (progress: number) => void;
 
@@ -12,13 +13,9 @@ let queue: Promise<unknown> = Promise.resolve();
 let fileId = 0;
 
 async function loadFFmpeg() {
-  const [{ FFmpeg }, coreURL, wasmURL] = await Promise.all([
-    import("@ffmpeg/ffmpeg"),
-    import("../../node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.js?url"),
-    import("../../node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm?url"),
-  ]);
+  const { FFmpeg } = await import("@ffmpeg/ffmpeg");
   const ffmpeg = new FFmpeg();
-  await ffmpeg.load({ coreURL: coreURL.default, wasmURL: wasmURL.default });
+  await ffmpeg.load({ coreURL: "/wasm/ffmpeg-core.js", wasmURL: ffmpegWasmAsset.url });
   return ffmpeg;
 }
 
