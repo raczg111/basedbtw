@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { deliverFile } from "./download";
+import { deliverFile, downloadBlob } from "./download";
 import { DropZone } from "./DropZone";
 import { exportVideo, type ExportedFile } from "@/lib/media-export";
 
@@ -72,12 +72,13 @@ export function ImageStretcher() {
         <div className="space-y-3 rounded-xl border border-border bg-card p-4">
           <p className="text-sm font-medium">Output resolution: <span className="font-mono text-primary">{W} × {H} px</span></p>
           <div className="flex flex-wrap gap-3">
-            <button onClick={() => void save()} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">
-              {busy ? (file.video ? "Converting video…" : "Preparing picture…") : file.video ? "Export MP4" : "Download PNG"}
-            </button>
-            {ready && (
-              <button onClick={() => void deliverFile(ready.blob, ready.filename)} className="rounded-lg bg-accent px-5 py-3 font-bold text-accent-foreground">
-                Download MP4
+            {ready ? (
+              <button type="button" onClick={() => downloadBlob(ready.blob, ready.filename)} className="rounded-lg bg-accent px-5 py-3 font-bold text-accent-foreground">
+                DOWNLOAD MP4
+              </button>
+            ) : (
+              <button type="button" onClick={() => void save()} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">
+                {busy ? (file.video ? "Converting video…" : "Preparing picture…") : file.video ? "Convert to MP4" : "Download PNG"}
               </button>
             )}
           </div>
