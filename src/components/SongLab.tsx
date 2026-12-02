@@ -195,10 +195,9 @@ export function SongLab() {
           {take.error && <p role="alert" className="text-sm text-destructive">{take.error}</p>}
       </section>
 
-      {source && (
-        <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+      <div className="space-y-3 rounded-xl border border-border bg-card p-4">
           <div className="flex flex-wrap gap-3">
-            <button onClick={() => void save()} disabled={busy || take.phase !== "idle"} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Converting song…" : "Export MP3"}</button>
+            <button onClick={() => void save()} disabled={!source || busy || take.phase !== "idle"} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Converting song…" : "Export MP3"}</button>
             {ready && <button onClick={() => void deliverFile(ready.blob, ready.filename)} className="rounded-lg bg-accent px-5 py-3 font-bold text-accent-foreground">Download MP3</button>}
           </div>
           {busy && (
@@ -208,9 +207,9 @@ export function SongLab() {
             </div>
           )}
           {ready && <p className="text-sm text-muted-foreground" aria-live="polite">Your MP3 is ready: {ready.filename}</p>}
+          {!source && <p className="text-sm text-muted-foreground">Add a song above to export it.</p>}
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-        </div>
-      )}
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
         <Slider label="Speed" value={speed} set={setSpeed} min={25} max={300} />

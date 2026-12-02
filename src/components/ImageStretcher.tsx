@@ -73,21 +73,20 @@ export function ImageStretcher() {
         <Slider label="Height" value={h} set={setH} />
       </div>
 
-      {file && (
-        <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-          <p className="text-sm font-medium">Output resolution: <span className="font-mono text-primary">{!file.video && !originalSize ? "Loading picture…" : `${W} × ${H} px`}</span></p>
+      <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+          <p className="text-sm font-medium">Output resolution: <span className="font-mono text-primary">{!file ? "Add a picture or video first" : !file.video && !originalSize ? "Loading picture…" : `${W} × ${H} px`}</span></p>
           <div className="flex flex-wrap gap-3">
             {ready ? (
               <button type="button" onClick={() => downloadBlob(ready.blob, ready.filename)} className="rounded-lg bg-accent px-5 py-3 font-bold text-accent-foreground">
                 DOWNLOAD MP4
               </button>
             ) : (
-              <button type="button" onClick={() => void save()} disabled={busy || (!file.video && !originalSize)} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">
-                {busy ? (file.video ? "Converting video…" : "Preparing picture…") : file.video ? "Convert to MP4" : "Download PNG"}
+              <button type="button" onClick={() => void save()} disabled={!file || busy || (!file.video && !originalSize)} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">
+                {!file ? "Download" : busy ? (file.video ? "Converting video…" : "Preparing picture…") : file.video ? "Convert to MP4" : "Download PNG"}
               </button>
             )}
           </div>
-          {busy && file.video && (
+          {busy && file?.video && (
             <div className="space-y-2" aria-live="polite">
               <progress className="h-2 w-full accent-primary" max={1} value={progress} aria-label="Video export progress" />
               <p className="text-sm text-muted-foreground">Converting directly — {Math.round(progress * 100)}%. You don't need to play the video.</p>
@@ -95,8 +94,7 @@ export function ImageStretcher() {
           )}
           {ready && <p className="text-sm text-muted-foreground" aria-live="polite">Your MP4 is ready: {ready.filename}</p>}
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-        </div>
-      )}
+      </div>
 
       <div className="flex min-h-80 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/40 p-4">
         {!file ? <p className="text-muted-foreground">Your picture or video will show here</p> : file.video ? (
