@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { deliverFile, downloadBlob } from "./download";
 import { DropZone } from "./DropZone";
 import { exportVideo, type ExportedFile } from "@/lib/media-export";
+import { scaledImageSize } from "@/lib/image-size";
 
 type MediaFile = { url: string; video: boolean; source: File };
 
 export function ImageStretcher() {
   const [file, setFile] = useState<MediaFile | null>(null);
+  const [originalSize, setOriginalSize] = useState<{ width: number; height: number } | null>(null);
   const [w, setW] = useState(100);
   const [h, setH] = useState(100);
   const [busy, setBusy] = useState(false);
@@ -15,20 +17,23 @@ export function ImageStretcher() {
   const [error, setError] = useState("");
   const media = useRef<HTMLImageElement & HTMLVideoElement>(null);
   const exportVersion = useRef(0);
-  const W = Math.round(w * 4), H = Math.max(2, Math.round(h * 1.2) * 2);
+  const pictureSize = originalSize ? scaledImageSize(originalSize.width, originalSize.height, w, h) : null;
+  const W = !file?.video && pictureSize ? pictureSize.width : Math.round(w * 4);
+  const H = !file?.video && pictureSize ? pictureSize.height : Math.max(2, Math.round(h * 1.2) * 2);
 
   useEffect(() => {
     exportVersion.current += 1;
     setReady(null);
     setProgress(0);
     setError("");
-  }, [file, w, h]);
+  }, [file, w, h, originalSize]);
 
   useEffect(() => () => { if (file) URL.revokeObjectURL(file.url); }, [file]);
 
   const save = async () => {
     const el = media.current;
     if (!el || !file) return;
+    if (!file.video && !originalSize) return;
     const version = exportVersion.current;
     setBusy(true);
     setError("");
@@ -62,7 +67,7 @@ export function ImageStretcher() {
 
   return (
     <div className="space-y-6">
-      <DropZone accept="image/*,video/*" label="Drop a picture or video here, or click to choose" onFile={(source) => { setFile({ url: URL.createObjectURL(source), video: source.type.startsWith("video"), source }); setW(100); setH(100); }} />
+      <DropZone accept="image/*,video/*" label="Drop a picture or video here, or click to choose" onFile={(source) => { setOriginalSize(null); setFile({ url: URL.createObjectURL(source), video: source.type.startsWith("video"), source }); setW(100); setH(100); }} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Slider label="Width" value={w} set={setW} />
         <Slider label="Height" value={h} set={setH} />
@@ -70,14 +75,14 @@ export function ImageStretcher() {
 
       {file && (
         <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-          <p className="text-sm font-medium">Output resolution: <span className="font-mono text-primary">{W} × {H} px</span></p>
+          <p className="text-sm font-medium">Output resolution: <span className="font-mono text-primary">{!file.video && !originalSize ? "Loading picture…" : `${W} × ${H} px`}</span></p>
           <div className="flex flex-wrap gap-3">
             {ready ? (
               <button type="button" onClick={() => downloadBlob(ready.blob, ready.filename)} className="rounded-lg bg-accent px-5 py-3 font-bold text-accent-foreground">
                 DOWNLOAD MP4
               </button>
             ) : (
-              <button type="button" onClick={() => void save()} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">
+              <button type="button" onClick={() => void save()} disabled={busy || (!file.video && !originalSize)} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">
                 {busy ? (file.video ? "Converting video…" : "Preparing picture…") : file.video ? "Convert to MP4" : "Download PNG"}
               </button>
             )}
@@ -97,7 +102,7 @@ export function ImageStretcher() {
         {!file ? <p className="text-muted-foreground">Your picture or video will show here</p> : file.video ? (
           <video ref={media} src={file.url} controls loop className="max-w-none object-fill" style={{ width: `min(100%, ${W}px, calc(70vh * ${W / H}))`, aspectRatio: `${W} / ${H}`, height: "auto" }} />
         ) : (
-          <img ref={media} src={file.url} alt="Uploaded" className="max-w-none object-fill" style={{ width: `min(100%, ${W}px, calc(70vh * ${W / H}))`, aspectRatio: `${W} / ${H}`, height: "auto" }} />
+          <img key={file.url} ref={media} src={file.url} alt="Uploaded" onLoad={(event) => { const image = event.currentTarget; setOriginalSize({ width: image.naturalWidth, height: image.naturalHeight }); }} className="max-w-none object-fill" style={{ width: `min(100%, ${W}px, calc(70vh * ${W / H}))`, aspectRatio: `${W} / ${H}`, height: "auto" }} />
         )}
       </div>
     </div>

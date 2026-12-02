@@ -30,3 +30,4 @@ use the editor.
 <!-- LOVABLE:END -->
 
 - Image/song tools are fully client-side (object URLs, Web Audio, and FFmpeg WASM); no backend needed.
+- Picture percentages use decoded natural dimensions through a pure sizing helper; preview and PNG export share the result to avoid downscaling uploads.
