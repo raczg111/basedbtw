@@ -177,25 +177,23 @@ export function SongLab() {
         </div>
       </div>
 
-      {source && (
-        <section className="space-y-3 border-y border-border py-4" aria-label="Live recorder">
+      <section className="space-y-3 rounded-xl border-2 border-primary/50 bg-card p-4" aria-label="Live recorder">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="mr-auto font-bold">Live recorder</h2>
             {take.phase === "idle" ? (
-              <Button onClick={() => void take.start()} disabled={!dur || busy}><Circle className="text-destructive" fill="currentColor" />Record</Button>
+              <Button onClick={() => void take.start()} disabled={!source || busy}><Circle className="text-destructive" fill="currentColor" />Record</Button>
             ) : take.phase === "countdown" ? (
               <Button variant="outline" onClick={take.cancel}><X />Cancel</Button>
             ) : (
               <Button variant="destructive" onClick={take.stop}><Square fill="currentColor" />Stop recording</Button>
             )}
-            {take.recording && <Button variant="secondary" onClick={() => { const recording = take.recording; if (recording) void deliverFile(recording.blob, `${source.name.replace(/\.[^.]+$/, "")}-live.${recording.extension}`); }}><Download />Download recording</Button>}
+            {take.recording && source && <Button variant="secondary" onClick={() => { const recording = take.recording; if (recording) void deliverFile(recording.blob, `${source.name.replace(/\.[^.]+$/, "")}-live.${recording.extension}`); }}><Download />Download recording</Button>}
           </div>
           <div className="flex min-h-12 items-center gap-3" role="status" aria-live="polite">
-            {take.phase === "countdown" ? <span className="font-mono text-4xl font-bold text-primary">{take.countdown}</span> : take.phase === "recording" ? <><Circle className="size-3 text-destructive" fill="currentColor" /><span className="font-mono">Recording · {fmt(take.seconds)}</span></> : take.recording ? <span className="text-sm text-muted-foreground">Recording ready</span> : <span className="font-mono text-muted-foreground">0:00</span>}
+            {take.phase === "countdown" ? <span className="font-mono text-4xl font-bold text-primary">{take.countdown}</span> : take.phase === "recording" ? <><Circle className="size-3 text-destructive" fill="currentColor" /><span className="font-mono">Recording · {fmt(take.seconds)}</span></> : take.recording ? <span className="text-sm text-muted-foreground">Recording ready</span> : <span className="text-sm text-muted-foreground">{source ? "Press Record — 3, 2, 1, then the song plays and your slider moves are recorded." : "Add a song above to start recording."}</span>}
           </div>
           {take.error && <p role="alert" className="text-sm text-destructive">{take.error}</p>}
-        </section>
-      )}
+      </section>
 
       {source && (
         <div className="space-y-3 rounded-xl border border-border bg-card p-4">
