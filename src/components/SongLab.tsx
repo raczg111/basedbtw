@@ -3,6 +3,9 @@ import { DropZone } from "./DropZone";
 import { Slider } from "./ImageStretcher";
 import { deliverFile } from "./download";
 import { exportSong, type ExportedFile } from "@/lib/media-export";
+import { useSongRecorder } from "@/hooks/use-song-recorder";
+import { Button } from "@/components/ui/button";
+import { Circle, Download, Square, X } from "lucide-react";
 
 const CHARACTERS = ["Soft", "Hard", "Fuzz", "Fold"] as const;
 type Character = (typeof CHARACTERS)[number];
@@ -27,7 +30,7 @@ const fmt = (s: number, ms = false) => {
   return `${m}:${ms ? r.toFixed(3).padStart(6, "0") : String(Math.floor(r)).padStart(2, "0")}`;
 };
 
-type Graph = { ctx: AudioContext; shaper: WaveShaperNode; tone: BiquadFilterNode; wet: GainNode; dry: GainNode; aL: AnalyserNode; aR: AnalyserNode };
+type Graph = { ctx: AudioContext; shaper: WaveShaperNode; tone: BiquadFilterNode; wet: GainNode; dry: GainNode; aL: AnalyserNode; aR: AnalyserNode; recordingOut: MediaStreamAudioDestinationNode };
 
 export function SongLab() {
   const audio = useRef<HTMLAudioElement>(null);
@@ -59,12 +62,35 @@ export function SongLab() {
     const toneF = ctx.createBiquadFilter(); toneF.type = "lowpass";
     const wet = ctx.createGain(), dry = ctx.createGain(), out = ctx.createGain();
     const split = ctx.createChannelSplitter(2), aL = ctx.createAnalyser(), aR = ctx.createAnalyser();
+    const recordingOut = ctx.createMediaStreamDestination();
     src.connect(dry).connect(out);
     src.connect(shaper).connect(toneF).connect(wet).connect(out);
     out.connect(ctx.destination); out.connect(split);
+    out.connect(recordingOut);
     split.connect(aL, 0); split.connect(aR, 1);
-    graph.current = { ctx, shaper, tone: toneF, wet, dry, aL, aR };
+    shaper.curve = makeCurve(drive / 100, ch);
+    toneF.frequency.value = 300 * Math.pow(60, tone / 100);
+    wet.gain.value = (on ? mix / 100 : 0) * 0.7;
+    dry.gain.value = 1 - (on ? mix / 100 : 0);
+    graph.current = { ctx, shaper, tone: toneF, wet, dry, aL, aR, recordingOut };
   };
+
+  const take = useSongRecorder({
+    prepare: async () => {
+      ensureGraph();
+      const g = graph.current;
+      if (!g) throw new Error("Upload a song before recording.");
+      await g.ctx.resume();
+      return g.recordingOut.stream;
+    },
+    play: async () => {
+      const a = audio.current;
+      if (!a) throw new Error("The song isn't ready.");
+      a.currentTime = 0;
+      await a.play();
+    },
+    pause: () => audio.current?.pause(),
+  });
 
   useEffect(() => {
     const g = graph.current; if (!g) return;
@@ -129,12 +155,12 @@ export function SongLab() {
 
   return (
     <div className="space-y-6">
-      <DropZone accept="audio/*" label={source ? `Loaded: ${source.name} — drop another song to replace` : "Drop a song file here, or click to choose"} onFile={(file) => { if (url) URL.revokeObjectURL(url); setSource(file); setUrl(URL.createObjectURL(file)); setT(0); }} />
-      <audio ref={audio} src={url || undefined} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onLoadedMetadata={(e) => setDur(e.currentTarget.duration)} onTimeUpdate={(e) => setT(e.currentTarget.currentTime)} />
+      <DropZone accept="audio/*" label={source ? `Loaded: ${source.name} — drop another song to replace` : "Drop a song file here, or click to choose"} onFile={(file) => { take.cancel(); if (url) URL.revokeObjectURL(url); setSource(file); setUrl(URL.createObjectURL(file)); setT(0); setDur(0); }} />
+      <audio ref={audio} src={url || undefined} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { if (take.phase === "recording") take.stop(); }} onLoadedMetadata={(e) => setDur(e.currentTarget.duration)} onTimeUpdate={(e) => setT(e.currentTarget.currentTime)} />
 
       <div className="rounded-xl border border-border bg-card p-4">
         <div className="flex items-center gap-4">
-          <button onClick={toggle} disabled={!url} className="h-12 w-12 shrink-0 rounded-full bg-primary text-lg font-bold text-primary-foreground disabled:opacity-40" aria-label={playing ? "Pause" : "Play"}>{playing ? "❚❚" : "▶"}</button>
+          <button onClick={toggle} disabled={!url || take.phase !== "idle"} className="h-12 w-12 shrink-0 rounded-full bg-primary text-lg font-bold text-primary-foreground disabled:opacity-40" aria-label={playing ? "Pause" : "Play"}>{playing ? "❚❚" : "▶"}</button>
           <div className="min-w-0 flex-1">
             <input type="range" min={0} max={dur || 0} step={0.01} value={t} onChange={(e) => { if (audio.current) audio.current.currentTime = Number(e.target.value); }} className="w-full accent-primary" aria-label="Position" />
             <div className="flex justify-between font-mono text-xs text-muted-foreground"><span>{fmt(t)}</span><span>{fmt(t, true)} / {fmt(dur, true)}</span><span>{fmt(dur)}</span></div>
@@ -152,9 +178,29 @@ export function SongLab() {
       </div>
 
       {source && (
+        <section className="space-y-3 border-y border-border py-4" aria-label="Live recorder">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="mr-auto font-bold">Live recorder</h2>
+            {take.phase === "idle" ? (
+              <Button onClick={() => void take.start()} disabled={!dur || busy}><Circle className="text-destructive" fill="currentColor" />Record</Button>
+            ) : take.phase === "countdown" ? (
+              <Button variant="outline" onClick={take.cancel}><X />Cancel</Button>
+            ) : (
+              <Button variant="destructive" onClick={take.stop}><Square fill="currentColor" />Stop recording</Button>
+            )}
+            {take.recording && <Button variant="secondary" onClick={() => { const recording = take.recording; if (recording) void deliverFile(recording.blob, `${source.name.replace(/\.[^.]+$/, "")}-live.${recording.extension}`); }}><Download />Download recording</Button>}
+          </div>
+          <div className="flex min-h-12 items-center gap-3" role="status" aria-live="polite">
+            {take.phase === "countdown" ? <span className="font-mono text-4xl font-bold text-primary">{take.countdown}</span> : take.phase === "recording" ? <><Circle className="size-3 text-destructive" fill="currentColor" /><span className="font-mono">Recording · {fmt(take.seconds)}</span></> : take.recording ? <span className="text-sm text-muted-foreground">Recording ready</span> : <span className="font-mono text-muted-foreground">0:00</span>}
+          </div>
+          {take.error && <p role="alert" className="text-sm text-destructive">{take.error}</p>}
+        </section>
+      )}
+
+      {source && (
         <div className="space-y-3 rounded-xl border border-border bg-card p-4">
           <div className="flex flex-wrap gap-3">
-            <button onClick={() => void save()} disabled={busy} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Converting song…" : "Export MP3"}</button>
+            <button onClick={() => void save()} disabled={busy || take.phase !== "idle"} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Converting song…" : "Export MP3"}</button>
             {ready && <button onClick={() => void deliverFile(ready.blob, ready.filename)} className="rounded-lg bg-accent px-5 py-3 font-bold text-accent-foreground">Download MP3</button>}
           </div>
           {busy && (

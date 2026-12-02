@@ -5,3 +5,5 @@
 - [x] Verify both downloads with real media files.
 - [x] Serve FFmpeg WASM from public assets and recheck exports.
 - [x] Replace repeat export with an immediate MP4 download after conversion.
+- [x] Add a live song recorder with a 3–2–1 countdown and downloadable slider performances.
+- [x] Verify countdown, live effects, stopping, and recording downloads.
