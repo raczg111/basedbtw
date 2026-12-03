@@ -6,10 +6,10 @@ import { SongLab } from "@/components/SongLab";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Stretch & Spin — image stretcher and song speed lab" },
-      { name: "description", content: "Stretch pictures and videos, speed up or slow down songs, toggle pitch and add distortion." },
-      { property: "og:title", content: "Stretch & Spin" },
-      { property: "og:description", content: "Stretch pictures and videos, change song speed, pitch and distortion." },
+      { title: "Basedbtw — image stretcher and song lab" },
+      { name: "description", content: "Stretch pictures and videos, change song speed and pitch, add bass boost and distortion, and record live edits with Basedbtw." },
+      { property: "og:title", content: "Basedbtw — image stretcher and song lab" },
+      { property: "og:description", content: "Stretch pictures and videos, change song speed and pitch, add bass boost and distortion, and record live edits with Basedbtw." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],

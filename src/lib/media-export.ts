@@ -1,5 +1,6 @@
 import type { FFmpeg } from "@ffmpeg/ffmpeg";
 import ffmpegWasmAsset from "@/assets/ffmpeg-core.wasm.asset.json";
+import { bassBoostFilter } from "./bass-boost";
 
 export type ExportProgress = (progress: number) => void;
 
@@ -152,7 +153,16 @@ export type AudioExportSettings = {
   tone: number;
   mix: number;
   character: string;
+  bassBoost: number;
 };
+
+export function songAudioFilter(settings: AudioExportSettings) {
+  const speed = speedFilter(settings.speed / 100, settings.pitchChanges);
+  const bass = bassBoostFilter(settings.bassBoost);
+  return settings.distortion
+    ? `[0:a]${speed},aformat=channel_layouts=stereo,asplit=2[dry][wet];[wet]aeval=exprs='${distortionExpression(settings.drive, settings.character, 0)}|${distortionExpression(settings.drive, settings.character, 1)}':channel_layout=stereo,lowpass=frequency=${Math.round(300 * Math.pow(60, settings.tone / 100))},volume=${((settings.mix / 100) * 0.7).toFixed(4)}[wetout];[dry]volume=${(1 - settings.mix / 100).toFixed(4)}[dryout];[dryout][wetout]amix=inputs=2:duration=first:normalize=0,${bass}[out]`
+    : `[0:a]${speed},${bass}[out]`;
+}
 
 export async function exportSong(
   file: File,
@@ -163,11 +173,7 @@ export async function exportSong(
     file,
     "mp3",
     (input, output) => {
-      const rate = settings.speed / 100;
-      const speed = speedFilter(rate, settings.pitchChanges);
-      const filter = settings.distortion
-        ? `[0:a]${speed},aformat=channel_layouts=stereo,asplit=2[dry][wet];[wet]aeval=exprs='${distortionExpression(settings.drive, settings.character, 0)}|${distortionExpression(settings.drive, settings.character, 1)}':channel_layout=stereo,lowpass=frequency=${Math.round(300 * Math.pow(60, settings.tone / 100))},volume=${((settings.mix / 100) * 0.7).toFixed(4)}[wetout];[dry]volume=${(1 - settings.mix / 100).toFixed(4)}[dryout];[dryout][wetout]amix=inputs=2:duration=first:normalize=0[out]`
-        : `[0:a]${speed}[out]`;
+      const filter = songAudioFilter(settings);
       return [
         "-i", input,
         "-vn",

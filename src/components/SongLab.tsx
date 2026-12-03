@@ -6,6 +6,7 @@ import { exportSong, type ExportedFile } from "@/lib/media-export";
 import { useSongRecorder } from "@/hooks/use-song-recorder";
 import { Button } from "@/components/ui/button";
 import { Circle, Download, Square, X } from "lucide-react";
+import { BASS_FREQUENCY, BASS_Q, bassBoostGain } from "@/lib/bass-boost";
 
 const CHARACTERS = ["Soft", "Hard", "Fuzz", "Fold"] as const;
 type Character = (typeof CHARACTERS)[number];
@@ -30,7 +31,7 @@ const fmt = (s: number, ms = false) => {
   return `${m}:${ms ? r.toFixed(3).padStart(6, "0") : String(Math.floor(r)).padStart(2, "0")}`;
 };
 
-type Graph = { ctx: AudioContext; shaper: WaveShaperNode; tone: BiquadFilterNode; wet: GainNode; dry: GainNode; aL: AnalyserNode; aR: AnalyserNode; recordingOut: MediaStreamAudioDestinationNode };
+type Graph = { ctx: AudioContext; shaper: WaveShaperNode; tone: BiquadFilterNode; bass: BiquadFilterNode; wet: GainNode; dry: GainNode; aL: AnalyserNode; aR: AnalyserNode; recordingOut: MediaStreamAudioDestinationNode };
 
 export function SongLab() {
   const audio = useRef<HTMLAudioElement>(null);
@@ -48,6 +49,7 @@ export function SongLab() {
   const [tone, setTone] = useState(86);
   const [mix, setMix] = useState(74);
   const [ch, setCh] = useState<Character>("Soft");
+  const [bassBoost, setBassBoost] = useState(0);
   const [lvl, setLvl] = useState({ L: -60, R: -60 });
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -60,19 +62,24 @@ export function SongLab() {
     const src = ctx.createMediaElementSource(audio.current);
     const shaper = ctx.createWaveShaper(); shaper.oversample = "4x";
     const toneF = ctx.createBiquadFilter(); toneF.type = "lowpass";
+    const bass = ctx.createBiquadFilter(); bass.type = "lowshelf";
+    bass.frequency.value = BASS_FREQUENCY;
+    bass.Q.value = BASS_Q;
+    bass.gain.value = bassBoostGain(bassBoost);
     const wet = ctx.createGain(), dry = ctx.createGain(), out = ctx.createGain();
     const split = ctx.createChannelSplitter(2), aL = ctx.createAnalyser(), aR = ctx.createAnalyser();
     const recordingOut = ctx.createMediaStreamDestination();
     src.connect(dry).connect(out);
     src.connect(shaper).connect(toneF).connect(wet).connect(out);
-    out.connect(ctx.destination); out.connect(split);
-    out.connect(recordingOut);
+    out.connect(bass);
+    bass.connect(ctx.destination); bass.connect(split);
+    bass.connect(recordingOut);
     split.connect(aL, 0); split.connect(aR, 1);
     shaper.curve = makeCurve(drive / 100, ch);
     toneF.frequency.value = 300 * Math.pow(60, tone / 100);
     wet.gain.value = (on ? mix / 100 : 0) * 0.7;
     dry.gain.value = 1 - (on ? mix / 100 : 0);
-    graph.current = { ctx, shaper, tone: toneF, wet, dry, aL, aR, recordingOut };
+    graph.current = { ctx, shaper, tone: toneF, bass, wet, dry, aL, aR, recordingOut };
   };
 
   const take = useSongRecorder({
@@ -101,6 +108,11 @@ export function SongLab() {
   }, [drive, tone, mix, ch, on, playing]);
 
   useEffect(() => {
+    const g = graph.current; if (!g) return;
+    g.bass.gain.setTargetAtTime(bassBoostGain(bassBoost), g.ctx.currentTime, 0.02);
+  }, [bassBoost]);
+
+  useEffect(() => {
     const a = audio.current; if (!a) return;
     a.playbackRate = speed / 100;
     a.preservesPitch = !pitch;
@@ -119,7 +131,7 @@ export function SongLab() {
     setReady(null);
     setProgress(0);
     setError("");
-  }, [source, speed, pitch, on, drive, tone, mix, ch]);
+  }, [source, speed, pitch, on, drive, tone, mix, ch, bassBoost]);
 
   const save = async () => {
     if (!source) return;
@@ -136,6 +148,7 @@ export function SongLab() {
         tone,
         mix,
         character: ch,
+        bassBoost,
       }, (value) => {
         if (exportVersion.current === version) setProgress(value);
       });
@@ -216,6 +229,8 @@ export function SongLab() {
         <button onClick={() => setPitch(!pitch)} aria-pressed={pitch} className={`h-full rounded-lg border px-6 py-3 font-bold tracking-widest ${pitch ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-muted-foreground"}`}>PITCH {pitch ? "ON" : "OFF"}</button>
       </div>
       <p className="-mt-3 text-xs text-muted-foreground">PITCH ON: the voice gets higher when faster and deeper when slower. PITCH OFF: only the tempo changes.</p>
+
+      <Slider label="Bass boost" value={bassBoost} set={setBassBoost} min={0} max={100} />
 
       <div className="rounded-xl border border-border bg-card p-4">
         <div className="mb-4 flex items-center justify-between">
