@@ -1,0 +1,1 @@
+ALTER POLICY "Read community audio" ON storage.objects USING (bucket_id='community-audio' AND (owner_id=auth.uid()::text OR EXISTS (SELECT 1 FROM public.published_tracks WHERE storage_path=name)));

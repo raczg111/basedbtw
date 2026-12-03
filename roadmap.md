@@ -1,5 +1,9 @@
 # Tasks
 
+- [ ] Add smooth scrolling, sway, and button interactions with reduced-motion support.
+- [ ] Add uploaded stickers with hover and click animations without covering controls.
+- [ ] Add shared song/recording publishing and a vote-ranked leaderboard.
+- [ ] Verify publishing, listening, voting, and layouts with real audio.
 - [x] Add bass boost to playback, live recordings, and MP3 exports; verify with real audio.
 - [x] Rename page and sharing titles to Basedbtw.
 - [x] Replace playback recording with direct MP4 and MP3 conversion.
