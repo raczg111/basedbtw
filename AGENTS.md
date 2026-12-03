@@ -33,3 +33,4 @@ use the editor.
 - Picture percentages use decoded natural dimensions through a pure sizing helper; preview and PNG export share the result to avoid downscaling uploads.
 - Live takes use MediaRecorder on the post-effects Web Audio destination; keep this optional real-time recorder separate from direct static exports so slider performances are captured without changing export behavior.
 - Keep bass boost settings shared between the post-mix Web Audio low shelf and the FFmpeg export filter so playback, live recordings, and MP3 downloads use the same gain and cutoff.
+- Keep the public leaderboard in its own file route with Query-backed loading so navigation and publishing links resolve to the same page.
