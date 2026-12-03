@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import yes from "@/assets/yes-sticker.asset.json";
-import tube from "@/assets/tube-sticker.asset.json";
-import gym from "@/assets/gym-sticker.asset.json";
-import pose from "@/assets/pose-sticker.asset.json";
+import yes from "@/assets/custom-sticker-one.asset.json";
+import tube from "@/assets/custom-sticker-two.asset.json";
+import gym from "@/assets/custom-sticker-three.asset.json";
+import pose from "@/assets/custom-sticker-four.asset.json";
 import { Button } from "./ui/button";
 const stickers = [
   { url: yes.url, label: "YES sticker" }, { url: gym.url, label: "Gym sticker" },

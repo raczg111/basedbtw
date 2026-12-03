@@ -1,5 +1,6 @@
 # Tasks
 
+- [x] Keep the leaderboard menu visible across pages and while scrolling.
 - [x] Fix missing leaderboard destination referenced by navigation and publishing.
 - [ ] Add smooth scrolling, sway, and button interactions with reduced-motion support.
 - [ ] Add uploaded stickers with hover and click animations without covering controls.
@@ -14,3 +15,5 @@
 - [x] Replace repeat export with an immediate MP4 download after conversion.
 - [x] Add a live song recorder with a 3–2–1 countdown and downloadable slider performances.
 - [x] Verify countdown, live effects, stopping, and recording downloads.
+- [ ] Finish visible animated stickers, smoother layout, publishing controls, and interactive voting.
+- [ ] Use the four newly uploaded images as the animated stickers.

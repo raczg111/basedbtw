@@ -34,3 +34,5 @@ use the editor.
 - Live takes use MediaRecorder on the post-effects Web Audio destination; keep this optional real-time recorder separate from direct static exports so slider performances are captured without changing export behavior.
 - Keep bass boost settings shared between the post-mix Web Audio low shelf and the FFmpeg export filter so playback, live recordings, and MP3 downloads use the same gain and cutoff.
 - Keep the public leaderboard in its own file route with Query-backed loading so navigation and publishing links resolve to the same page.
+- Mount the shared frame and community auth provider in the root layout, keeping navigation sticky and stickers outside the content so every page exposes both menus without covering controls.
+- Load public leaderboard rows through the server Query loader and overlay signed-in voting/ownership through a user-keyed browser query; this keeps SSR public and personal votes isolated.

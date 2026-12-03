@@ -8,6 +8,16 @@ export const publicLeaderboardOptions = (offset = 0) => queryOptions({
   queryFn: () => readLeaderboard({ data: { offset } }),
   staleTime: 10000,
 });
+export const personalLeaderboardOptions = (userId: string | undefined, offset = 0) => queryOptions({
+  queryKey: ["leaderboard", "personal", userId, offset],
+  enabled: Boolean(userId),
+  queryFn: async () => {
+    const result = await supabase.rpc("song_leaderboard", { page_offset: offset });
+    if (result.error) throw new Error("Your votes couldn't load. Please refresh.");
+    return result.data;
+  },
+  staleTime: 10000,
+});
 export async function publishAudio(blob: Blob, filename: string, title: string, artist: string, kind: TrackKind) {
   validatePublish(title, artist, blob.size);
   const { data: { user } } = await supabase.auth.getUser();

@@ -1,11 +1,16 @@
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Trophy, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { publicLeaderboardOptions } from "@/lib/leaderboard";
+import { personalLeaderboardOptions, publicLeaderboardOptions } from "@/lib/leaderboard";
+import { LeaderboardTrack } from "@/components/LeaderboardTrack";
+import { useCommunityAuth } from "@/components/CommunityAuth";
+import { z } from "zod";
 
 export const Route = createFileRoute("/leaderboard")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(publicLeaderboardOptions()),
+  validateSearch: (search) => z.object({ offset: z.coerce.number().int().min(0).max(100000).optional().catch(0) }).parse(search),
+  loaderDeps: ({ search }) => ({ offset: search.offset ?? 0 }),
+  loader: ({ context, deps }) => context.queryClient.ensureQueryData(publicLeaderboardOptions(deps.offset)),
   head: () => ({ meta: [
     { title: "Basedbtw — song leaderboard" },
     { name: "description", content: "See the community's published songs and live recordings ranked by votes on Basedbtw." },
@@ -30,15 +35,20 @@ function LeaderboardError() {
 }
 
 function Leaderboard() {
-  const { data: tracks, refetch, isFetching } = useSuspenseQuery(publicLeaderboardOptions());
-  return <main className="mx-auto max-w-4xl px-4 py-10">
+  const offset = Route.useSearch().offset ?? 0;
+  const { user } = useCommunityAuth();
+  const { data: publicTracks, refetch, isFetching } = useSuspenseQuery(publicLeaderboardOptions(offset));
+  const personal = useQuery(personalLeaderboardOptions(user?.id, offset));
+  const tracks = user && personal.data ? personal.data : publicTracks;
+  return <main className="studio-content mx-auto max-w-4xl px-4 py-10">
     <Button asChild variant="ghost" className="mb-6"><Link to="/">Back to studio</Link></Button>
-    <div className="mb-8 flex items-center gap-3"><Trophy className="size-8 text-accent" /><h1 className="mr-auto text-3xl font-black">Leaderboard</h1><Button variant="outline" size="icon" aria-label="Refresh leaderboard" title="Refresh leaderboard" disabled={isFetching} onClick={() => void refetch()}><RefreshCw /></Button></div>
+    <div className="mb-8 flex items-center gap-3"><Trophy className="size-8 text-accent" /><h1 className="mr-auto text-3xl font-black">Leaderboard</h1><Button variant="outline" size="icon" aria-label="Refresh leaderboard" title="Refresh leaderboard" disabled={isFetching} onClick={() => { void refetch(); if (user) void personal.refetch(); }}><RefreshCw /></Button></div>
+    {personal.error && user && <p role="alert" className="mb-4 text-destructive">{personal.error.message}</p>}
     {tracks.length === 0 ? <div className="border-y border-border py-12 text-center"><h2 className="text-xl font-bold">No tracks yet</h2><p className="mt-2 text-muted-foreground">Published songs and recordings will appear here.</p></div> :
-      <ol className="divide-y divide-border border-y border-border">{tracks.map((track, index) => <li key={track.id} className="flex items-center gap-4 py-5">
-        <span className="w-8 shrink-0 text-center font-mono text-muted-foreground">{index + 1}</span>
-        <div className="min-w-0 flex-1"><h2 className="break-words font-bold">{track.title}</h2><p className="break-words text-sm text-muted-foreground">{track.artist} · {track.kind}</p></div>
-        <div className="shrink-0 text-right"><p className="font-mono text-xl font-bold text-primary">{track.score}</p><p className="text-xs text-muted-foreground">score</p></div>
-      </li>)}</ol>}
+      <ol className="divide-y divide-border border-y border-border">{tracks.map((track, index) => <LeaderboardTrack key={track.id} track={track} rank={offset + index + 1} />)}</ol>}
+    <nav aria-label="Leaderboard pages" className="mt-6 flex justify-between gap-3">
+      {offset > 0 ? <Button asChild variant="outline"><Link to="/leaderboard" search={{ offset: Math.max(0, offset - 25) }}>Previous</Link></Button> : <span />}
+      {tracks.length === 25 && <Button asChild variant="outline"><Link to="/leaderboard" search={{ offset: offset + 25 }}>Next</Link></Button>}
+    </nav>
   </main>;
 }

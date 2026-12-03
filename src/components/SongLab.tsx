@@ -7,6 +7,7 @@ import { useSongRecorder } from "@/hooks/use-song-recorder";
 import { Button } from "@/components/ui/button";
 import { Circle, Download, Square, X } from "lucide-react";
 import { BASS_FREQUENCY, BASS_Q, bassBoostGain } from "@/lib/bass-boost";
+import { PublishTrack } from "./PublishTrack";
 
 const CHARACTERS = ["Soft", "Hard", "Fuzz", "Fold"] as const;
 type Character = (typeof CHARACTERS)[number];
@@ -201,6 +202,7 @@ export function SongLab() {
               <Button variant="destructive" onClick={take.stop}><Square fill="currentColor" />Stop recording</Button>
             )}
             {take.recording && source && <Button variant="secondary" onClick={() => { const recording = take.recording; if (recording) void deliverFile(recording.blob, `${source.name.replace(/\.[^.]+$/, "")}-live.${recording.extension}`); }}><Download />Download recording</Button>}
+            {take.recording && <PublishTrack label="Publish recording" defaultTitle={source?.name.replace(/\.[^.]+$/, "") || "Live take"} choices={[{ label: "Live recording", kind: "recording", getAudio: async () => { const recording = take.recording; if (!recording) throw new Error("Record a take first."); return { blob: recording.blob, filename: `live.${recording.extension}` }; } }]} />}
           </div>
           <div className="flex min-h-12 items-center gap-3" role="status" aria-live="polite">
             {take.phase === "countdown" ? <span className="font-mono text-4xl font-bold text-primary">{take.countdown}</span> : take.phase === "recording" ? <><Circle className="size-3 text-destructive" fill="currentColor" /><span className="font-mono">Recording · {fmt(take.seconds)}</span></> : take.recording ? <span className="text-sm text-muted-foreground">Recording ready</span> : <span className="text-sm text-muted-foreground">{source ? "Press Record — 3, 2, 1, then the song plays and your slider moves are recorded." : "Add a song above to start recording."}</span>}
@@ -210,6 +212,10 @@ export function SongLab() {
 
       <div className="space-y-3 rounded-xl border border-border bg-card p-4">
           <div className="flex flex-wrap gap-3">
+            <PublishTrack disabled={!source || busy || take.phase !== "idle"} defaultTitle={source?.name.replace(/\.[^.]+$/, "") || ""} choices={[
+              { label: "Edited song", kind: "edit", getAudio: async () => { if (!source) throw new Error("Upload a song first."); if (ready) return ready; return exportSong(source, { speed, pitchChanges: pitch, distortion: on, drive, tone, mix, character: ch, bassBoost }, () => {}); } },
+              { label: "Original song", kind: "song", getAudio: async () => { if (!source) throw new Error("Upload a song first."); return { blob: source, filename: source.name }; } },
+            ]} />
             <button onClick={() => void save()} disabled={!source || busy || take.phase !== "idle"} className="rounded-lg bg-primary px-5 py-3 font-bold text-primary-foreground disabled:opacity-50">{busy ? "Converting song…" : "Export MP3"}</button>
             {ready && <button onClick={() => void deliverFile(ready.blob, ready.filename)} className="rounded-lg bg-accent px-5 py-3 font-bold text-accent-foreground">Download MP3</button>}
           </div>
