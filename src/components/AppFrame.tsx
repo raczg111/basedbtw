@@ -37,7 +37,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
       {user ? <Button variant="ghost" size="icon" aria-label="Sign out" title="Sign out" onClick={() => void supabase.auth.signOut().then(({ error }) => { if (error) toast.error("Couldn't sign out. Please try again."); })}><LogOut /></Button> : <Button variant="outline" onClick={askSignIn}><UserRound />Sign in</Button>}
     </div></header>
     <Stickers />
-    <div className="relative z-10">{children}</div>
+    <div className="relative z-10 mx-auto max-w-4xl">{children}</div>
     <Stickers footer />
   </div>;
 }
