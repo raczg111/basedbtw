@@ -9,10 +9,10 @@ import { Circle, Download, Square, X } from "lucide-react";
 import { BASS_FREQUENCY, BASS_Q, bassBoostGain } from "@/lib/bass-boost";
 import { PublishTrack } from "./PublishTrack";
 
-const CHARACTERS = ["Soft", "Hard", "Fuzz", "Fold"] as const;
-type Character = (typeof CHARACTERS)[number];
+export const CHARACTERS = ["Soft", "Hard", "Fuzz", "Fold"] as const;
+export type Character = (typeof CHARACTERS)[number];
 
-function makeCurve(drive: number, c: Character) {
+export function makeCurve(drive: number, c: Character) {
   const n = 2048, k = 1 + drive * 50, curve = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1;

@@ -156,12 +156,12 @@ export type AudioExportSettings = {
   bassBoost: number;
 };
 
-export function songAudioFilter(settings: AudioExportSettings) {
+export function songAudioFilter(settings: AudioExportSettings, input = "0:a") {
   const speed = speedFilter(settings.speed / 100, settings.pitchChanges);
   const bass = bassBoostFilter(settings.bassBoost);
   return settings.distortion
-    ? `[0:a]${speed},aformat=channel_layouts=stereo,asplit=2[dry][wet];[wet]aeval=exprs='${distortionExpression(settings.drive, settings.character, 0)}|${distortionExpression(settings.drive, settings.character, 1)}':channel_layout=stereo,lowpass=frequency=${Math.round(300 * Math.pow(60, settings.tone / 100))},volume=${((settings.mix / 100) * 0.7).toFixed(4)}[wetout];[dry]volume=${(1 - settings.mix / 100).toFixed(4)}[dryout];[dryout][wetout]amix=inputs=2:duration=first:normalize=0,${bass}[out]`
-    : `[0:a]${speed},${bass}[out]`;
+    ? `[${input}]${speed},aformat=channel_layouts=stereo,asplit=2[dry][wet];[wet]aeval=exprs='${distortionExpression(settings.drive, settings.character, 0)}|${distortionExpression(settings.drive, settings.character, 1)}':channel_layout=stereo,lowpass=frequency=${Math.round(300 * Math.pow(60, settings.tone / 100))},volume=${((settings.mix / 100) * 0.7).toFixed(4)}[wetout];[dry]volume=${(1 - settings.mix / 100).toFixed(4)}[dryout];[dryout][wetout]amix=inputs=2:duration=first:normalize=0,${bass}[out]`
+    : `[${input}]${speed},${bass}[out]`;
 }
 
 export async function exportSong(
@@ -190,4 +190,37 @@ export async function exportSong(
       filename: `${outputBasename(file.name)}-edited.mp3`,
     }),
   );
+}
+
+export async function exportMashup(
+  video: File,
+  song: File,
+  width: number,
+  height: number,
+  settings: AudioExportSettings,
+  onProgress: ExportProgress,
+): Promise<ExportedFile> {
+  return runExclusive(async () => {
+    const ffmpeg = await getFFmpeg();
+    const id = ++fileId;
+    const ext = (f: File) => f.name.split(".").pop()?.replace(/[^a-z0-9]/gi, "") || "media";
+    const vIn = `mv-${id}.${ext(video)}`, aIn = `ma-${id}.${ext(song)}`, out = `mash-${id}.mp4`;
+    const progress = ({ progress: value }: { progress: number }) => { if (Number.isFinite(value)) onProgress(Math.max(0, Math.min(1, value))); };
+    try {
+      const { fetchFile } = await import("@ffmpeg/util");
+      await ffmpeg.writeFile(vIn, await fetchFile(video));
+      await ffmpeg.writeFile(aIn, await fetchFile(song));
+      ffmpeg.on("progress", progress);
+      const filter = `[0:v]scale=${evenExportSize(width)}:${evenExportSize(height)}:flags=fast_bilinear,setsar=1[vout];${songAudioFilter(settings, "1:a")}`;
+      const code = await ffmpeg.exec(["-i", vIn, "-i", aIn, "-filter_complex", filter, "-map", "[vout]", "-map", "[out]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", out]);
+      if (code !== 0) throw new Error("The mashup couldn't be made. Try other files.");
+      const data = await ffmpeg.readFile(out);
+      if (typeof data === "string") throw new Error("The converter returned an invalid file.");
+      onProgress(1);
+      return { blob: new Blob([new Uint8Array(data).buffer], { type: "video/mp4" }), filename: `${outputBasename(video.name)}-mashup.mp4` };
+    } finally {
+      ffmpeg.off("progress", progress);
+      await Promise.allSettled([ffmpeg.deleteFile(vIn), ffmpeg.deleteFile(aIn), ffmpeg.deleteFile(out)]);
+    }
+  });
 }
