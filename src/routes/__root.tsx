@@ -14,6 +14,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AppFrame } from "@/components/AppFrame";
 import { CommunityAuth } from "@/components/CommunityAuth";
+import { PlaylistPlayer } from "@/components/PlaylistPlayer";
 import { Toaster } from "@/components/ui/sonner";
 
 function NotFoundComponent() {
@@ -126,7 +127,7 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <CommunityAuth><AppFrame><Outlet /></AppFrame></CommunityAuth>
+      <CommunityAuth><PlaylistPlayer><AppFrame><Outlet /></AppFrame></PlaylistPlayer></CommunityAuth>
       <Toaster />
     </QueryClientProvider>
   );

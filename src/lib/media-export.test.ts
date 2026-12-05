@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atempoFilters, distortionExpression, evenExportSize, outputBasename, songAudioFilter, speedFilter, type AudioExportSettings } from "./media-export";
+import { atempoFilters, distortionExpression, evenExportSize, mashupFilter, outputBasename, songAudioFilter, speedFilter, type AudioExportSettings } from "./media-export";
 import { bassBoostGain, bassBoostFilter } from "./bass-boost";
 
 describe("media export settings", () => {
@@ -44,5 +44,10 @@ describe("media export settings", () => {
     expect(distortionExpression(36, "Soft")).toBe("((exp(38*val(0))-1)/(exp(38*val(0))+1))/0.9999999999999999");
     expect(distortionExpression(36, "Fold")).toContain("sin(val(0)*(1+2.88)*PI/2)");
     expect(distortionExpression(36, "Soft", 1)).toContain("val(1)");
+  });
+
+  it("retimes the mashup video with the song speed and scales it to even sizes", () => {
+    expect(mashupFilter(401, 299, settings)).toBe("[0:v]scale=402:300:flags=fast_bilinear,setsar=1[vout];[1:a]atempo=1.000000,anull[out]");
+    expect(mashupFilter(640, 360, { ...settings, speed: 200 })).toContain("[0:v]setpts=PTS/2.000000,scale=640:360");
   });
 });

@@ -26,7 +26,7 @@ export default defineConfig({
       manifest: { name: "Basedbtw", short_name: "Basedbtw", theme_color: "#111111", background_color: "#111111", display: "standalone", icons: [] },
       workbox: {
         navigateFallback: null,
-        globPatterns: ["**/*.{js,css,ico,woff2}"],
+        globPatterns: ["**/*.{js,css,ico,woff2,jpg}"],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         runtimeCaching: [
           { urlPattern: ({ request, url }) => request.mode === "navigate" && !url.pathname.startsWith("/~oauth"), handler: "NetworkFirst" },

@@ -42,17 +42,18 @@ export function PlaylistPlayer({ children }: { children: ReactNode }) {
     finally { setSaving(null); }
   }, [getUrl]);
 
+  // Keyed on the song id, so adding or removing other songs never restarts what is playing.
+  const currentId = songs[index]?.id;
   useEffect(() => {
-    const song = songs[index];
-    if (!song) { setSrc(""); return; }
+    if (!currentId) { setSrc(""); return; }
     let url = "", alive = true;
-    void loadSong(song.id).then((blob) => {
+    void loadSong(currentId).then((blob) => {
       if (!alive) return;
       if (!blob) { toast.error("This song isn't saved on this device."); return; }
       url = URL.createObjectURL(blob); setSrc(url);
-    });
+    }).catch(() => { if (alive) toast.error("This song couldn't be loaded from this device."); });
     return () => { alive = false; if (url) URL.revokeObjectURL(url); };
-  }, [index, songs]);
+  }, [currentId]);
 
   useEffect(() => { if (src) void audio.current?.play().catch(() => {}); }, [src]);
 

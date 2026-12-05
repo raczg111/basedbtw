@@ -10,6 +10,9 @@ const stickers = [
   { url: yes.url, label: "YES sticker" }, { url: gym.url, label: "Gym sticker" },
   { url: tube.url, label: "Tube sticker" }, { url: pose.url, label: "Pose sticker" },
   { url: portrait.url, label: "Portrait sticker" }, { url: chess.url, label: "Chess sticker" },
+  { url: "/stickers/outdoor-sticker.jpg", label: "Outdoor portrait sticker" },
+  { url: "/stickers/curly-sticker.jpg", label: "Curly hair portrait sticker" },
+  { url: "/stickers/jet-sticker.jpg", label: "Fighter jet afterburner sticker" },
 ];
 function Sticker({ index, slot }: { index: number; slot: number }) {
   const sticker = stickers[index];

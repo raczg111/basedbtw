@@ -6,8 +6,10 @@ import { Stickers } from "./Stickers";
 import { useCommunityAuth } from "./CommunityAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { registerOffline } from "@/lib/register-offline";
 export function AppFrame({ children }: { children: ReactNode }) {
   const { user, askSignIn } = useCommunityAuth();
+  useEffect(() => { void registerOffline(); }, []);
   useEffect(() => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     let frame = 0, previous = window.scrollY, target = 0, current = 0;

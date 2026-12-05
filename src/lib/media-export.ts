@@ -192,6 +192,13 @@ export async function exportSong(
   );
 }
 
+/** Video follows the song speed so picture and sound stay in sync in the export. */
+export function mashupFilter(width: number, height: number, settings: AudioExportSettings) {
+  const rate = Math.max(0.1, settings.speed / 100);
+  const retime = rate === 1 ? "" : `setpts=PTS/${rate.toFixed(6)},`;
+  return `[0:v]${retime}scale=${evenExportSize(width)}:${evenExportSize(height)}:flags=fast_bilinear,setsar=1[vout];${songAudioFilter(settings, "1:a")}`;
+}
+
 export async function exportMashup(
   video: File,
   song: File,
@@ -211,7 +218,7 @@ export async function exportMashup(
       await ffmpeg.writeFile(vIn, await fetchFile(video));
       await ffmpeg.writeFile(aIn, await fetchFile(song));
       ffmpeg.on("progress", progress);
-      const filter = `[0:v]scale=${evenExportSize(width)}:${evenExportSize(height)}:flags=fast_bilinear,setsar=1[vout];${songAudioFilter(settings, "1:a")}`;
+      const filter = mashupFilter(width, height, settings);
       const code = await ffmpeg.exec(["-i", vIn, "-i", aIn, "-filter_complex", filter, "-map", "[vout]", "-map", "[out]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", out]);
       if (code !== 0) throw new Error("The mashup couldn't be made. Try other files.");
       const data = await ffmpeg.readFile(out);
