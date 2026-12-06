@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ImageStretcher } from "@/components/ImageStretcher";
 import { Mashup } from "@/components/Mashup";
 import { SongLab } from "@/components/SongLab";
@@ -21,12 +21,21 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   const [tab, setTab] = useState<"image" | "song" | "mashup">("image");
+  const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [pill, setPill] = useState({ x: 0, w: 0 });
+  useEffect(() => {
+    const measure = () => { const b = buttons.current[tab]; if (b) setPill({ x: b.offsetLeft, w: b.offsetWidth }); };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [tab]);
   return (
     <main className="studio-content mx-auto max-w-4xl px-4 py-10">
       <h1 className="text-4xl font-black">Basedbtw</h1>
-      <nav className="mt-6 mb-8 inline-flex gap-1 rounded-lg border border-border bg-card p-1" aria-label="Studio tools">
+      <nav className="tab-nav relative mt-6 mb-8 inline-flex gap-1 rounded-lg border border-border bg-card p-1" aria-label="Studio tools">
+        <span className="tab-pill" aria-hidden="true" style={{ width: pill.w, transform: `translateX(${pill.x}px)`, opacity: pill.w ? 1 : 0 }} />
         {(["image", "song", "mashup"] as const).map((t) => (
-          <Button key={t} onClick={() => setTab(t)} aria-pressed={tab === t} variant={tab === t ? "default" : "ghost"} className="tab-button px-6 font-bold">{t.toUpperCase()}</Button>
+          <Button key={t} ref={(el) => { buttons.current[t] = el; }} onClick={() => setTab(t)} aria-pressed={tab === t} variant="ghost" className="tab-button relative z-10 px-6 font-bold">{t.toUpperCase()}</Button>
         ))}
       </nav>
       <div className="tab-panel" hidden={tab !== "image"}><ImageStretcher /></div>

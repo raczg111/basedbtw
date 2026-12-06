@@ -1,6 +1,7 @@
 import type { FFmpeg } from "@ffmpeg/ffmpeg";
 import ffmpegWasmAsset from "@/assets/ffmpeg-core.wasm.asset.json";
 import { bassBoostFilter } from "./bass-boost";
+import { clipEnd, type Clip } from "./mashup";
 
 export type ExportProgress = (progress: number) => void;
 
@@ -156,12 +157,12 @@ export type AudioExportSettings = {
   bassBoost: number;
 };
 
-export function songAudioFilter(settings: AudioExportSettings, input = "0:a") {
+export function songAudioFilter(settings: AudioExportSettings, input = "0:a", output = "out") {
   const speed = speedFilter(settings.speed / 100, settings.pitchChanges);
   const bass = bassBoostFilter(settings.bassBoost);
   return settings.distortion
-    ? `[${input}]${speed},aformat=channel_layouts=stereo,asplit=2[dry][wet];[wet]aeval=exprs='${distortionExpression(settings.drive, settings.character, 0)}|${distortionExpression(settings.drive, settings.character, 1)}':channel_layout=stereo,lowpass=frequency=${Math.round(300 * Math.pow(60, settings.tone / 100))},volume=${((settings.mix / 100) * 0.7).toFixed(4)}[wetout];[dry]volume=${(1 - settings.mix / 100).toFixed(4)}[dryout];[dryout][wetout]amix=inputs=2:duration=first:normalize=0,${bass}[out]`
-    : `[${input}]${speed},${bass}[out]`;
+    ? `[${input}]${speed},aformat=channel_layouts=stereo,asplit=2[dry][wet];[wet]aeval=exprs='${distortionExpression(settings.drive, settings.character, 0)}|${distortionExpression(settings.drive, settings.character, 1)}':channel_layout=stereo,lowpass=frequency=${Math.round(300 * Math.pow(60, settings.tone / 100))},volume=${((settings.mix / 100) * 0.7).toFixed(4)}[wetout];[dry]volume=${(1 - settings.mix / 100).toFixed(4)}[dryout];[dryout][wetout]amix=inputs=2:duration=first:normalize=0,${bass}[${output}]`
+    : `[${input}]${speed},${bass}[${output}]`;
 }
 
 export async function exportSong(
@@ -192,21 +193,79 @@ export async function exportSong(
   );
 }
 
-/** The video has its own speed, independent of the song, like a clip on a timeline. */
-export function mashupFilter(width: number, height: number, settings: AudioExportSettings, videoSpeed = settings.speed) {
-  const rate = Math.max(0.1, videoSpeed / 100);
-  const retime = rate === 1 ? "" : `setpts=PTS/${rate.toFixed(6)},`;
-  return `[0:v]${retime}scale=${evenExportSize(width)}:${evenExportSize(height)}:flags=fast_bilinear,setsar=1[vout];${songAudioFilter(settings, "1:a")}`;
+const num = (value: number) => value.toFixed(3);
+
+export type MashupSpec = {
+  video: Clip;
+  audio: Clip;
+  width: number;
+  height: number;
+  /** Song effects; its `speed` is ignored because the song clip has its own. */
+  fx: AudioExportSettings;
+  /** Song volume in percent. */
+  volume: number;
+  /** On-purpose video damage, 0 (clean) to 100 (destroyed). */
+  distort: number;
+};
+
+/** What the quality distorter does at a given amount; the live preview uses the same numbers. */
+export function distortLevels(amount: number) {
+  const a = Math.max(0, Math.min(100, amount)) / 100;
+  return {
+    pixelate: 1 + a * 15,
+    noise: Math.round(a * 38),
+    contrast: 1 + a * 0.45,
+    saturation: 1 + a * 0.9,
+    fps: Math.max(6, Math.round(30 - a * 24)),
+    crf: 26 + Math.round(a * 25),
+  };
+}
+
+/** Builds the filter graph: each clip is trimmed, sped up or slowed down on its own, then placed on the timeline. */
+export function mashupGraph(spec: MashupSpec) {
+  const { video, audio } = spec;
+  const total = Math.max(clipEnd(video), clipEnd(audio));
+  const w = evenExportSize(spec.width), h = evenExportSize(spec.height);
+  const level = distortLevels(spec.distort);
+  const videoChain = [
+    `trim=start=${num(video.trimStart)}:end=${num(video.trimEnd)}`,
+    `setpts=(PTS-STARTPTS)/${(video.speed / 100).toFixed(6)}`,
+  ];
+  if (spec.distort > 0) {
+    const lowW = Math.min(w, Math.max(16, evenExportSize(w / level.pixelate)));
+    const lowH = Math.min(h, Math.max(16, evenExportSize(h / level.pixelate)));
+    videoChain.push(
+      `scale=${lowW}:${lowH}:flags=fast_bilinear`,
+      `eq=contrast=${level.contrast.toFixed(3)}:saturation=${level.saturation.toFixed(3)}`,
+      ...(level.noise > 0 ? [`noise=alls=${level.noise}:allf=t`] : []),
+      `fps=${level.fps}`,
+      `scale=${w}:${h}:flags=neighbor`,
+    );
+  } else {
+    videoChain.push(`scale=${w}:${h}:flags=fast_bilinear`);
+  }
+  videoChain.push("setsar=1");
+  const before = video.offset, after = Math.max(0, total - clipEnd(video));
+  if (before > 0.001 || after > 0.001) videoChain.push(`tpad=start_mode=add:start_duration=${num(before)}:stop_mode=add:stop_duration=${num(after)}:color=black`);
+
+  const tail = [`volume=${(spec.volume / 100).toFixed(3)}`];
+  if (audio.offset > 0.001) tail.push(`adelay=${Math.round(audio.offset * 1000)}:all=1`);
+  tail.push(`apad=whole_dur=${num(total)}`);
+
+  const filter = [
+    `[0:v]${videoChain.join(",")}[vout]`,
+    `[1:a]atrim=start=${num(audio.trimStart)}:end=${num(audio.trimEnd)},asetpts=PTS-STARTPTS[at]`,
+    songAudioFilter({ ...spec.fx, speed: audio.speed }, "at", "fx"),
+    `[fx]${tail.join(",")}[out]`,
+  ].join(";");
+  return { filter, duration: total, crf: level.crf };
 }
 
 export async function exportMashup(
   video: File,
   song: File,
-  width: number,
-  height: number,
-  settings: AudioExportSettings,
+  spec: MashupSpec,
   onProgress: ExportProgress,
-  videoSpeed = settings.speed,
 ): Promise<ExportedFile> {
   return runExclusive(async () => {
     const ffmpeg = await getFFmpeg();
@@ -219,8 +278,8 @@ export async function exportMashup(
       await ffmpeg.writeFile(vIn, await fetchFile(video));
       await ffmpeg.writeFile(aIn, await fetchFile(song));
       ffmpeg.on("progress", progress);
-      const filter = mashupFilter(width, height, settings, videoSpeed);
-      const code = await ffmpeg.exec(["-i", vIn, "-i", aIn, "-filter_complex", filter, "-map", "[vout]", "-map", "[out]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", out]);
+      const { filter, duration, crf } = mashupGraph(spec);
+      const code = await ffmpeg.exec(["-i", vIn, "-i", aIn, "-filter_complex", filter, "-map", "[vout]", "-map", "[out]", "-t", num(duration), "-c:v", "libx264", "-preset", "ultrafast", "-crf", String(spec.distort > 0 ? crf : 26), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]);
       if (code !== 0) throw new Error("The mashup couldn't be made. Try other files.");
       const data = await ffmpeg.readFile(out);
       if (typeof data === "string") throw new Error("The converter returned an invalid file.");

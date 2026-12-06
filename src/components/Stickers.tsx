@@ -17,12 +17,24 @@ const stickers = [
 function Sticker({ index, slot }: { index: number; slot: number }) {
   const sticker = stickers[index];
   const [burst, setBurst] = useState(false);
+  const [looping, setLooping] = useState(false);
+  const hovering = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); if (stopTimer.current) clearTimeout(stopTimer.current); }, []);
   if (!sticker) return null;
-  return <div className={`sticker-slot sticker-slot-${slot}`}><Button variant="ghost" className={`sticker ${burst ? "sticker-pop" : ""}`} aria-label={sticker.label} title={sticker.label} onClick={() => {
-    setBurst(true); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setBurst(false), 1100);
-  }}><span className="sticker-art"><img src={sticker.url} alt="" draggable={false} /></span></Button></div>;
+  // The wiggle starts and ends at rest, so it repeats while hovered and then settles instead of snapping back.
+  const enter = () => { hovering.current = true; if (stopTimer.current) clearTimeout(stopTimer.current); setLooping(true); };
+  const leave = () => {
+    hovering.current = false;
+    if (stopTimer.current) clearTimeout(stopTimer.current);
+    stopTimer.current = setTimeout(() => setLooping(false), 1400);
+  };
+  return <div className={`sticker-slot sticker-slot-${slot}`}><Button variant="ghost" className={`sticker ${looping ? "sticker-looping" : ""} ${burst ? "sticker-pop" : ""}`} aria-label={sticker.label} title={sticker.label}
+    onPointerEnter={enter} onPointerLeave={leave} onFocus={enter} onBlur={leave}
+    onClick={() => {
+      setBurst(true); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setBurst(false), 1100);
+    }}><span className="sticker-art" onAnimationIteration={(e) => { if (e.animationName === "sticker-wiggle" && !hovering.current) setLooping(false); }}><img src={sticker.url} alt="" draggable={false} /></span></Button></div>;
 }
 export function Stickers({ footer = false }: { footer?: boolean }) {
   const [offset, setOffset] = useState(0);

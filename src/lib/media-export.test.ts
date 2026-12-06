@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atempoFilters, distortionExpression, evenExportSize, mashupFilter, outputBasename, songAudioFilter, speedFilter, type AudioExportSettings } from "./media-export";
+import { atempoFilters, distortionExpression, evenExportSize, distortLevels, mashupGraph, outputBasename, songAudioFilter, speedFilter, type AudioExportSettings } from "./media-export";
 import { bassBoostGain, bassBoostFilter } from "./bass-boost";
 
 describe("media export settings", () => {
@@ -46,13 +46,40 @@ describe("media export settings", () => {
     expect(distortionExpression(36, "Soft", 1)).toContain("val(1)");
   });
 
-  it("retimes the mashup video with the song speed and scales it to even sizes", () => {
-    expect(mashupFilter(401, 299, settings)).toBe("[0:v]scale=402:300:flags=fast_bilinear,setsar=1[vout];[1:a]atempo=1.000000,anull[out]");
-    expect(mashupFilter(640, 360, { ...settings, speed: 200 })).toContain("[0:v]setpts=PTS/2.000000,scale=640:360");
+  it("builds a mashup where video and song have their own speed, trim and position", () => {
+    const { filter, duration } = mashupGraph({
+      video: { speed: 200, trimStart: 0, trimEnd: 4, offset: 1 },
+      audio: { speed: 50, trimStart: 1, trimEnd: 3, offset: 0 },
+      width: 401, height: 299, fx: settings, volume: 100, distort: 0,
+    });
+    expect(duration).toBe(4);
+    expect(filter).toContain("[0:v]trim=start=0.000:end=4.000,setpts=(PTS-STARTPTS)/2.000000,scale=402:300");
+    expect(filter).toContain("tpad=start_mode=add:start_duration=1.000:stop_mode=add:stop_duration=1.000");
+    expect(filter).toContain("[1:a]atrim=start=1.000:end=3.000,asetpts=PTS-STARTPTS[at]");
+    expect(filter).toContain("[at]atempo=0.500000,anull[fx]");
+    expect(filter).toContain("[fx]volume=1.000,apad=whole_dur=4.000[out]");
   });
-  it("speeds the mashup video independently of the song", () => {
-    const f = mashupFilter(640, 360, { ...settings, speed: 50 }, 200);
-    expect(f).toContain("[0:v]setpts=PTS/2.000000,scale=640:360");
-    expect(f).toContain(speedFilter(0.5, false));
+
+  it("delays the song when it starts later on the timeline", () => {
+    const { filter } = mashupGraph({
+      video: { speed: 100, trimStart: 0, trimEnd: 4, offset: 0 },
+      audio: { speed: 100, trimStart: 0, trimEnd: 2, offset: 1.5 },
+      width: 320, height: 240, fx: settings, volume: 80, distort: 0,
+    });
+    expect(filter).toContain("volume=0.800,adelay=1500:all=1,apad=whole_dur=4.000[out]");
+  });
+
+  it("leaves the video untouched at 0 and wrecks it at 100", () => {
+    const base = { video: { speed: 100, trimStart: 0, trimEnd: 4, offset: 0 }, audio: { speed: 100, trimStart: 0, trimEnd: 4, offset: 0 }, width: 640, height: 360, fx: settings, volume: 100 };
+    const clean = mashupGraph({ ...base, distort: 0 });
+    expect(clean.filter).not.toContain("neighbor");
+    expect(clean.crf).toBe(26);
+    const wrecked = mashupGraph({ ...base, distort: 100 });
+    expect(wrecked.filter).toContain("scale=40:22:flags=fast_bilinear");
+    expect(wrecked.filter).toContain("noise=alls=38:allf=t");
+    expect(wrecked.filter).toContain("fps=6");
+    expect(wrecked.filter).toContain("scale=640:360:flags=neighbor");
+    expect(wrecked.crf).toBe(51);
+    expect(distortLevels(500)).toEqual(distortLevels(100));
   });
 });
