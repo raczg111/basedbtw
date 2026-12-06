@@ -204,7 +204,7 @@ export type MashupSpec = {
   fx: AudioExportSettings;
   /** Song volume in percent. */
   volume: number;
-  /** On-purpose video damage, 0 (clean) to 100 (destroyed). */
+  /** On-purpose quality loss, 0 (clean) to 100 (tiny resolution, almost no colour). */
   distort: number;
 };
 
@@ -212,12 +212,10 @@ export type MashupSpec = {
 export function distortLevels(amount: number) {
   const a = Math.max(0, Math.min(100, amount)) / 100;
   return {
-    pixelate: 1 + a * 15,
-    noise: Math.round(a * 38),
-    contrast: 1 + a * 0.45,
-    saturation: 1 + a * 0.9,
-    fps: Math.max(6, Math.round(30 - a * 24)),
-    crf: 26 + Math.round(a * 25),
+    /** How many times smaller the picture is drawn before it is blown back up (lower resolution). */
+    shrink: 1 + a * 15,
+    /** Colour vibrancy: 1 is normal, near 0 is almost grey. */
+    saturation: 1 - a * 0.92,
   };
 }
 
@@ -232,14 +230,13 @@ export function mashupGraph(spec: MashupSpec) {
     `setpts=(PTS-STARTPTS)/${(video.speed / 100).toFixed(6)}`,
   ];
   if (spec.distort > 0) {
-    const lowW = Math.min(w, Math.max(16, evenExportSize(w / level.pixelate)));
-    const lowH = Math.min(h, Math.max(16, evenExportSize(h / level.pixelate)));
+    // Lower the resolution (draw small, blow back up smoothly) and drain the colour.
+    const lowW = Math.min(w, Math.max(16, evenExportSize(w / level.shrink)));
+    const lowH = Math.min(h, Math.max(16, evenExportSize(h / level.shrink)));
     videoChain.push(
-      `scale=${lowW}:${lowH}:flags=fast_bilinear`,
-      `eq=contrast=${level.contrast.toFixed(3)}:saturation=${level.saturation.toFixed(3)}`,
-      ...(level.noise > 0 ? [`noise=alls=${level.noise}:allf=t`] : []),
-      `fps=${level.fps}`,
-      `scale=${w}:${h}:flags=neighbor`,
+      `scale=${lowW}:${lowH}:flags=bilinear`,
+      `eq=saturation=${level.saturation.toFixed(3)}`,
+      `scale=${w}:${h}:flags=bilinear`,
     );
   } else {
     videoChain.push(`scale=${w}:${h}:flags=fast_bilinear`);
@@ -258,7 +255,7 @@ export function mashupGraph(spec: MashupSpec) {
     songAudioFilter({ ...spec.fx, speed: audio.speed }, "at", "fx"),
     `[fx]${tail.join(",")}[out]`,
   ].join(";");
-  return { filter, duration: total, crf: level.crf };
+  return { filter, duration: total };
 }
 
 export async function exportMashup(
@@ -278,8 +275,8 @@ export async function exportMashup(
       await ffmpeg.writeFile(vIn, await fetchFile(video));
       await ffmpeg.writeFile(aIn, await fetchFile(song));
       ffmpeg.on("progress", progress);
-      const { filter, duration, crf } = mashupGraph(spec);
-      const code = await ffmpeg.exec(["-i", vIn, "-i", aIn, "-filter_complex", filter, "-map", "[vout]", "-map", "[out]", "-t", num(duration), "-c:v", "libx264", "-preset", "ultrafast", "-crf", String(spec.distort > 0 ? crf : 26), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]);
+      const { filter, duration } = mashupGraph(spec);
+      const code = await ffmpeg.exec(["-i", vIn, "-i", aIn, "-filter_complex", filter, "-map", "[vout]", "-map", "[out]", "-t", num(duration), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]);
       if (code !== 0) throw new Error("The mashup couldn't be made. Try other files.");
       const data = await ffmpeg.readFile(out);
       if (typeof data === "string") throw new Error("The converter returned an invalid file.");

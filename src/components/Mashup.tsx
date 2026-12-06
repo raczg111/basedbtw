@@ -238,25 +238,22 @@ export function Mashup() {
   useEffect(() => {
     const canvas = distortCanvas.current, el = video.current;
     if (!canvas || !el || distort <= 0 || !native) return;
-    const lw = Math.max(16, Math.round(native.w / level.pixelate));
-    const lh = Math.max(16, Math.round(native.h / level.pixelate));
+    const lw = Math.max(16, Math.round(native.w / level.shrink));
+    const lh = Math.max(16, Math.round(native.h / level.shrink));
     canvas.width = lw;
     canvas.height = lh;
     const context = canvas.getContext("2d");
     if (!context) return;
-    let id = 0, last = 0;
-    const draw = (now: number) => {
-      if (now - last >= 1000 / level.fps) {
-        last = now;
-        const v = live.current.vClip;
-        if (v && sourceTimeAt(v, clock.current.t) !== null && el.readyState >= 2) context.drawImage(el, 0, 0, lw, lh);
-        else context.clearRect(0, 0, lw, lh);
-      }
+    let id = 0;
+    const draw = () => {
+      const v = live.current.vClip;
+      if (v && sourceTimeAt(v, clock.current.t) !== null && el.readyState >= 2) context.drawImage(el, 0, 0, lw, lh);
+      else context.clearRect(0, 0, lw, lh);
       id = requestAnimationFrame(draw);
     };
     id = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(id);
-  }, [distort, native, level.pixelate, level.fps]);
+  }, [distort, native, level.shrink]);
 
   useEffect(() => {
     exportVersion.current += 1;
@@ -334,10 +331,7 @@ export function Mashup() {
                   setVClip(newClip(d));
                 }} />
               {distort > 0 && (
-                <>
-                  <canvas ref={distortCanvas} className="distort-canvas" style={{ filter: `contrast(${level.contrast}) saturate(${level.saturation})` }} />
-                  <div className="distort-grain" style={{ opacity: Math.min(0.55, level.noise / 70) }} />
-                </>
+                <canvas ref={distortCanvas} className="distort-canvas" style={{ filter: `saturate(${level.saturation})` }} />
               )}
             </div>
           ) : (
@@ -422,10 +416,10 @@ export function Mashup() {
       <div className="anim-rise rounded-xl border border-border bg-card p-4" style={{ animationDelay: "460ms" }}>
         <div className="mb-3 flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-lg font-bold"><Skull className="size-5 text-primary" />Video quality distorter</h3>
-          <span className="font-mono text-sm text-primary">{distort === 0 ? "clean" : distort < 35 ? "crunchy" : distort < 70 ? "cursed" : "destroyed"}</span>
+          <span className="font-mono text-sm text-primary">{distort === 0 ? "clean" : distort < 35 ? "soft" : distort < 70 ? "blurry" : "potato"}</span>
         </div>
-        <Slider label="Make the video worse on purpose" value={distort} set={setDistort} min={0} max={100} />
-        <p className="mt-2 text-xs text-muted-foreground">Pixelates the picture, adds noise, crushes the colours and drops the framerate and bitrate. The preview and the export use the same settings.</p>
+        <Slider label="Lower the video quality" value={distort} set={setDistort} min={0} max={100} />
+        <p className="mt-2 text-xs text-muted-foreground">Lowers the resolution and drains the colour vibrancy. The preview and the export use the same settings.</p>
       </div>
 
       <div className="anim-rise space-y-3 rounded-xl border border-border bg-card p-4" style={{ animationDelay: "520ms" }}>

@@ -69,17 +69,14 @@ describe("media export settings", () => {
     expect(filter).toContain("volume=0.800,adelay=1500:all=1,apad=whole_dur=4.000[out]");
   });
 
-  it("leaves the video untouched at 0 and wrecks it at 100", () => {
+  it("only lowers resolution and colour vibrancy when the distorter is up", () => {
     const base = { video: { speed: 100, trimStart: 0, trimEnd: 4, offset: 0 }, audio: { speed: 100, trimStart: 0, trimEnd: 4, offset: 0 }, width: 640, height: 360, fx: settings, volume: 100 };
     const clean = mashupGraph({ ...base, distort: 0 });
-    expect(clean.filter).not.toContain("neighbor");
-    expect(clean.crf).toBe(26);
-    const wrecked = mashupGraph({ ...base, distort: 100 });
-    expect(wrecked.filter).toContain("scale=40:22:flags=fast_bilinear");
-    expect(wrecked.filter).toContain("noise=alls=38:allf=t");
-    expect(wrecked.filter).toContain("fps=6");
-    expect(wrecked.filter).toContain("scale=640:360:flags=neighbor");
-    expect(wrecked.crf).toBe(51);
+    expect(clean.filter).not.toContain("eq=saturation");
+    const worse = mashupGraph({ ...base, distort: 100 });
+    expect(worse.filter).toContain("scale=40:22:flags=bilinear,eq=saturation=0.080,scale=640:360:flags=bilinear");
+    expect(worse.filter).not.toMatch(/noise|fps=|neighbor|contrast/);
+    expect(distortLevels(0)).toEqual({ shrink: 1, saturation: 1 });
     expect(distortLevels(500)).toEqual(distortLevels(100));
   });
 });

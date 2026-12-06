@@ -12,14 +12,14 @@ describe("Mashup editor", () => {
     expect((screen.getByRole("button", { name: "Export mashup MP4" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("labels how wrecked the video is as the distorter moves", () => {
+  it("labels how low the quality is as the distorter moves", () => {
     render(<Mashup />);
     expect(screen.getByText("clean")).toBeTruthy();
-    const slider = screen.getByText("Make the video worse on purpose").closest("label")?.querySelector("input[type=range]");
+    const slider = screen.getByText("Lower the video quality").closest("label")?.querySelector("input[type=range]");
     expect(slider).toBeTruthy();
     fireEvent.change(slider!, { target: { value: "100" } });
-    expect(screen.getByText("destroyed")).toBeTruthy();
+    expect(screen.getByText("potato")).toBeTruthy();
     fireEvent.change(slider!, { target: { value: "50" } });
-    expect(screen.getByText("cursed")).toBeTruthy();
+    expect(screen.getByText("blurry")).toBeTruthy();
   });
 });
