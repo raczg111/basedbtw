@@ -50,4 +50,9 @@ describe("media export settings", () => {
     expect(mashupFilter(401, 299, settings)).toBe("[0:v]scale=402:300:flags=fast_bilinear,setsar=1[vout];[1:a]atempo=1.000000,anull[out]");
     expect(mashupFilter(640, 360, { ...settings, speed: 200 })).toContain("[0:v]setpts=PTS/2.000000,scale=640:360");
   });
+  it("speeds the mashup video independently of the song", () => {
+    const f = mashupFilter(640, 360, { ...settings, speed: 50 }, 200);
+    expect(f).toContain("[0:v]setpts=PTS/2.000000,scale=640:360");
+    expect(f).toContain(speedFilter(0.5, false));
+  });
 });

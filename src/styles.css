@@ -260,6 +260,27 @@ body:has(.playlist-dock) .app-frame { padding-bottom: 96px; }
 @keyframes dock-up { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes panel-in { from { opacity: 0; transform: translateY(16px) scale(.97); } to { opacity: 1; transform: none; } }
 
+
+/* ===== Extra motion: timeline lanes, looping sticker hover, reveal glow ===== */
+.playlist-bar { flex-wrap: wrap; row-gap: 2px; }
+.playlist-seek { order: 10; flex-basis: 100%; display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 0 6px; font-family: var(--font-mono, monospace); font-size: 11px; color: var(--muted-foreground); }
+.playlist-seek input { width: 100%; }
+.playlist-item[aria-current="true"] { color: var(--primary); }
+.playlist-panel li { min-height: 44px; }
+.track-lane { position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--card); transition: transform 450ms cubic-bezier(.16,1,.3,1), border-color 300ms ease, box-shadow 450ms ease; }
+.track-lane::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: linear-gradient(to bottom, var(--primary), var(--accent)); }
+.track-lane-video::before { background: linear-gradient(to bottom, var(--accent), var(--primary)); }
+.track-lane::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(110deg, transparent 30%, color-mix(in oklch, var(--primary) 10%, transparent) 50%, transparent 70%); background-size: 250% 100%; animation: lane-sheen 5s ease-in-out infinite; }
+.track-lane:hover { transform: translateY(-4px) scale(1.01); border-color: color-mix(in oklch, var(--primary) 60%, var(--border)); box-shadow: 0 18px 40px color-mix(in oklch, var(--primary) 14%, transparent); }
+.lane-tag { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--primary); }
+.sticker:hover .sticker-art { animation: sticker-wiggle 1.4s cubic-bezier(.45,0,.55,1) infinite; }
+.sticker-pop .sticker-art, .sticker-pop:hover .sticker-art { animation: sticker-burst 1100ms cubic-bezier(.16,1,.3,1); }
+.anim-rise { animation-duration: 900ms; }
+.studio-content .rounded-xl { transition-duration: 500ms; }
+button:not(:disabled):not(.sticker):hover { box-shadow: 0 8px 26px color-mix(in oklch, var(--primary) 20%, transparent); }
+@keyframes sticker-wiggle { 0%,100% { transform: rotate(-6deg) scale(1.12); } 25% { transform: rotate(5deg) scale(1.18) translateY(-4px); } 50% { transform: rotate(-3deg) scale(1.14); } 75% { transform: rotate(7deg) scale(1.2) translateY(-6px); } }
+@keyframes lane-sheen { 0% { background-position: 150% 0; } 60%,100% { background-position: -100% 0; } }
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }

@@ -51,6 +51,7 @@ export function Mashup() {
   const [t, setT] = useState(0);
 
   const [speed, setSpeed] = useState(100);
+  const [videoSpeed, setVideoSpeed] = useState(100);
   const [pitch, setPitch] = useState(false);
   const [bassBoost, setBassBoost] = useState(0);
   const [on, setOn] = useState(true);
@@ -66,8 +67,9 @@ export function Mashup() {
   const [ready, setReady] = useState<ExportedFile | null>(null);
   const [error, setError] = useState("");
 
-  // The mashup ends with the shorter of the two, exactly like the export.
-  const dur = audioDur && videoDur ? Math.min(audioDur, videoDur) : 0;
+  // Timeline time: each clip plays at its own speed; the mashup ends with the shorter clip, like the export.
+  const sRate = speed / 100, vRate = videoSpeed / 100;
+  const dur = audioDur && videoDur ? Math.min(audioDur / sRate, videoDur / vRate) : 0;
   const stretched = native ? cappedMashupSize((native.w * vw) / 100, (native.h * vh) / 100) : null;
   const ratio = native ? (native.w * vw) / (native.h * vh) : 16 / 9;
   const loaded = Boolean(songUrl && clipUrl);
@@ -116,14 +118,14 @@ export function Mashup() {
     if (g) g.bass.gain.setTargetAtTime(bassBoostGain(bassBoost), g.ctx.currentTime, 0.02);
   }, [bassBoost]);
 
-  // The picture follows the song's speed; only the song's pitch can be decoupled.
+  // Song and video speeds are independent, like separate clips on a timeline.
   useEffect(() => {
     if (audio.current) {
-      audio.current.playbackRate = speed / 100;
+      audio.current.playbackRate = sRate;
       audio.current.preservesPitch = !pitch;
     }
-    if (video.current) video.current.playbackRate = speed / 100;
-  }, [speed, pitch, songUrl, clipUrl]);
+    if (video.current) video.current.playbackRate = vRate;
+  }, [sRate, vRate, pitch, songUrl, clipUrl]);
 
   const stopBoth = () => {
     audio.current?.pause();
@@ -138,9 +140,10 @@ export function Mashup() {
     const loop = () => {
       const a = audio.current, v = video.current, g = graph.current;
       if (a && v) {
-        setT(a.currentTime);
-        if (Math.abs(v.currentTime - a.currentTime) > 0.15) v.currentTime = a.currentTime;
-        if (dur && a.currentTime >= dur - 0.03) { stopBoth(); a.currentTime = 0; v.currentTime = 0; setT(0); return; }
+        const time = a.currentTime / sRate;
+        setT(time);
+        if (Math.abs(v.currentTime - time * vRate) > 0.2) v.currentTime = time * vRate;
+        if (dur && time >= dur - 0.03) { stopBoth(); a.currentTime = 0; v.currentTime = 0; setT(0); return; }
       }
       if (g) {
         g.analyser.getByteFrequencyData(data);
@@ -153,14 +156,14 @@ export function Mashup() {
       cancelAnimationFrame(id);
       bars.current.forEach((bar) => { if (bar) bar.style.transform = "scaleY(0.06)"; });
     };
-  }, [playing, dur]);
+  }, [playing, dur, sRate, vRate]);
 
   useEffect(() => {
     exportVersion.current += 1;
     setReady(null);
     setProgress(0);
     setError("");
-  }, [song, clip, speed, pitch, on, drive, tone, mix, ch, bassBoost, vw, vh]);
+  }, [song, clip, speed, videoSpeed, pitch, on, drive, tone, mix, ch, bassBoost, vw, vh]);
 
   useEffect(() => () => { if (songUrl) URL.revokeObjectURL(songUrl); }, [songUrl]);
   useEffect(() => () => { if (clipUrl) URL.revokeObjectURL(clipUrl); }, [clipUrl]);
@@ -171,14 +174,14 @@ export function Mashup() {
     ensureGraph();
     await graph.current?.ctx.resume();
     if (a.paused) {
-      v.currentTime = a.currentTime;
+      v.currentTime = (a.currentTime / sRate) * vRate;
       try { await Promise.all([a.play(), v.play()]); setPlaying(true); } catch { stopBoth(); }
     } else stopBoth();
   };
 
   const seek = (value: number) => {
-    if (audio.current) audio.current.currentTime = value;
-    if (video.current) video.current.currentTime = value;
+    if (audio.current) audio.current.currentTime = value * sRate;
+    if (video.current) video.current.currentTime = value * vRate;
     setT(value);
   };
 
@@ -191,7 +194,7 @@ export function Mashup() {
     try {
       const result = await exportMashup(clip, song, stretched.width, stretched.height,
         { speed, pitchChanges: pitch, distortion: on, drive, tone, mix, character: ch, bassBoost },
-        (value) => { if (exportVersion.current === version) setProgress(value); });
+        (value) => { if (exportVersion.current === version) setProgress(value); }, videoSpeed);
       if (exportVersion.current === version) setReady(result);
     } catch (cause) {
       if (exportVersion.current === version) setError(cause instanceof Error ? cause.message : "The mashup failed. Please try other files.");
@@ -243,7 +246,10 @@ export function Mashup() {
       </div>
 
       <div className="anim-rise grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end" style={{ animationDelay: "220ms" }}>
-        <Slider label="Speed (song + video)" value={speed} set={setSpeed} min={25} max={300} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="track-lane track-lane-song"><p className="lane-tag"><Music className="size-3.5" />Song track</p><Slider label="Song speed" value={speed} set={setSpeed} min={25} max={300} /></div>
+          <div className="track-lane track-lane-video"><p className="lane-tag"><Film className="size-3.5" />Video track</p><Slider label="Video speed" value={videoSpeed} set={setVideoSpeed} min={25} max={300} /></div>
+        </div>
         <button type="button" onClick={() => setPitch(!pitch)} aria-pressed={pitch} className={`h-full rounded-lg border px-6 py-3 font-bold tracking-widest ${pitch ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-muted-foreground"}`}>PITCH {pitch ? "ON" : "OFF"}</button>
       </div>
 

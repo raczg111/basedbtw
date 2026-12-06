@@ -13,3 +13,12 @@ export function nextTrackIndex(current: number, length: number, repeat: RepeatMo
   if (current + 1 < length) return current + 1;
   return repeat === "all" ? 0 : null;
 }
+
+export const RESTART_AFTER_SECONDS = 3;
+export const DOUBLE_TAP_MS = 600;
+
+/** Previous restarts a song past its first seconds; early in the song, or on a double tap, it goes back a song. */
+export function previousAction(currentTime: number, msSinceLastPrevious: number): "restart" | "previous" {
+  if (msSinceLastPrevious < DOUBLE_TAP_MS) return "previous";
+  return currentTime > RESTART_AFTER_SECONDS ? "restart" : "previous";
+}
