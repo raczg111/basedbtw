@@ -32,6 +32,7 @@ use the editor.
 - Image/song tools are fully client-side (object URLs, Web Audio, and FFmpeg WASM); no backend needed.
 - Picture percentages use decoded natural dimensions through a pure sizing helper; preview and PNG export share the result to avoid downscaling uploads.
 - Live takes use MediaRecorder on the post-effects Web Audio destination; keep this optional real-time recorder separate from direct static exports so slider performances are captured without changing export behavior.
+- Resume live recording playback without seeking so the user's selected song position survives the countdown.
 - Keep bass boost settings shared between the post-mix Web Audio low shelf and the FFmpeg export filter so playback, live recordings, and MP3 downloads use the same gain and cutoff.
 - Keep the public leaderboard in its own file route with Query-backed loading so navigation and publishing links resolve to the same page.
 - Mount the shared frame and community auth provider in the root layout, keeping navigation sticky and stickers outside the content so every page exposes both menus without covering controls.

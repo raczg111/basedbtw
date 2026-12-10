@@ -94,7 +94,6 @@ export function SongLab() {
     play: async () => {
       const a = audio.current;
       if (!a) throw new Error("The song isn't ready.");
-      a.currentTime = 0;
       await a.play();
     },
     pause: () => audio.current?.pause(),
@@ -205,7 +204,7 @@ export function SongLab() {
             {take.recording && <PublishTrack label="Publish recording" defaultTitle={source?.name.replace(/\.[^.]+$/, "") || "Live take"} choices={[{ label: "Live recording", kind: "recording", getAudio: async () => { const recording = take.recording; if (!recording) throw new Error("Record a take first."); return { blob: recording.blob, filename: `live.${recording.extension}` }; } }]} />}
           </div>
           <div className="flex min-h-12 items-center gap-3" role="status" aria-live="polite">
-            {take.phase === "countdown" ? <span className="font-mono text-4xl font-bold text-primary">{take.countdown}</span> : take.phase === "recording" ? <><Circle className="size-3 text-destructive" fill="currentColor" /><span className="font-mono">Recording · {fmt(take.seconds)}</span></> : take.recording ? <span className="text-sm text-muted-foreground">Recording ready</span> : <span className="text-sm text-muted-foreground">{source ? "Press Record — 3, 2, 1, then the song plays and your slider moves are recorded." : "Add a song above to start recording."}</span>}
+            {take.phase === "countdown" ? <span className="font-mono text-4xl font-bold text-primary">{take.countdown}</span> : take.phase === "recording" ? <><Circle className="size-3 text-destructive" fill="currentColor" /><span className="font-mono">Recording · {fmt(take.seconds)}</span></> : take.recording ? <span className="text-sm text-muted-foreground">Recording ready</span> : <span className="text-sm text-muted-foreground">{source ? "Press Record — 3, 2, 1, then recording starts from the position slider and captures your effect changes." : "Add a song above to start recording."}</span>}
           </div>
           {take.error && <p role="alert" className="text-sm text-destructive">{take.error}</p>}
       </section>
