@@ -37,3 +37,5 @@ use the editor.
 - Keep the public leaderboard in its own file route with Query-backed loading so navigation and publishing links resolve to the same page.
 - Mount the shared frame and community auth provider in the root layout, keeping navigation sticky and stickers outside the content so every page exposes both menus without covering controls.
 - Load public leaderboard rows through the server Query loader and overlay signed-in voting/ownership through a user-keyed browser query; this keeps SSR public and personal votes isolated.
+- Leaderboard search combines database typo matching with Gemini Embedding 2 at its native dimension; store published-track vectors in a service-only index and return bounded public results, never private audio.
+- Keep submitted leaderboard search in URL state and Query keys; overlay personal votes by returned track IDs so filtered results retain the same order and ownership controls.

@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dial
 import { useCommunityAuth } from "./CommunityAuth";
 import { publishAudio } from "@/lib/leaderboard";
 import type { TrackKind } from "@/lib/leaderboard-rules";
+import { useServerFn } from "@tanstack/react-start";
+import { indexLeaderboardTrack } from "@/lib/leaderboard.functions";
 
 type AudioChoice = { label: string; kind: TrackKind; getAudio: () => Promise<{ blob: Blob; filename: string }> };
 export function PublishTrack({ choices, defaultTitle, disabled = false, label = "Publish song" }: { choices: AudioChoice[]; defaultTitle: string; disabled?: boolean; label?: string }) {
@@ -18,13 +20,18 @@ export function PublishTrack({ choices, defaultTitle, disabled = false, label = 
   const [artist, setArtist] = useState("");
   const [selected, setSelected] = useState(0);
   const [rights, setRights] = useState(false);
+  const [indexWarning, setIndexWarning] = useState(false);
+  const indexTrack = useServerFn(indexLeaderboardTrack);
   useEffect(() => { setTitle(defaultTitle); }, [defaultTitle]);
   const publish = useMutation({
     mutationFn: async () => {
       const choice = choices[selected];
       if (!choice || !rights) throw new Error("Confirm you have permission to share this audio.");
       const audio = await choice.getAudio();
-      await publishAudio(audio.blob, audio.filename, title, artist, choice.kind);
+      const trackId = await publishAudio(audio.blob, audio.filename, title, artist, choice.kind);
+      try {
+        setIndexWarning(!(await indexTrack({ data: { trackId } })).indexed);
+      } catch { setIndexWarning(true); }
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ["leaderboard"] }),
   });
@@ -33,7 +40,7 @@ export function PublishTrack({ choices, defaultTitle, disabled = false, label = 
     <Dialog open={open} onOpenChange={(value) => { if (!publish.isPending) setOpen(value); }}><DialogContent className="max-w-md">
       <DialogTitle>{publish.isSuccess ? "You're on the board" : "Publish to the leaderboard"}</DialogTitle>
       <DialogDescription>{publish.isSuccess ? "Your track is live and ready for votes." : "Your audio will be available for everyone to listen to."}</DialogDescription>
-      {publish.isSuccess ? <><Check className="size-8 text-primary" /><Button asChild><Link to="/leaderboard" onClick={() => setOpen(false)}>View leaderboard</Link></Button></> :
+      {publish.isSuccess ? <><Check className="size-8 text-primary" />{indexWarning && <p className="text-sm text-muted-foreground">Your track is published and searchable by name. AI matching isn't available for it yet.</p>}<Button asChild><Link to="/leaderboard" onClick={() => setOpen(false)}>View leaderboard</Link></Button></> :
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); publish.mutate(); }}>
         <fieldset disabled={publish.isPending} className="space-y-4">
           {choices.length > 1 && <div className="flex flex-wrap gap-4">{choices.map((c, i) => <label key={c.kind} className="flex items-center gap-2 text-sm"><input type="radio" name="audio-version" checked={selected === i} onChange={() => setSelected(i)} className="accent-primary" />{c.label}</label>)}</div>}

@@ -2,6 +2,30 @@ import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { Database } from "@/integrations/supabase/types";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { leaderboardSearchInput } from "./leaderboard-search";
+
+export const searchLeaderboard = createServerFn({ method: "GET" })
+  .inputValidator(leaderboardSearchInput)
+  .handler(async ({ data }) => {
+    const { searchPublishedLeaderboard } = await import("./leaderboard-search.server");
+    return searchPublishedLeaderboard(data.query, data.offset);
+  });
+
+export const indexLeaderboardTrack = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ trackId: z.string().uuid() }))
+  .handler(async ({ data, context }) => {
+    const track = await context.supabase.from("published_tracks").select("id,title,artist").eq("id", data.trackId).eq("owner_id", context.userId).maybeSingle();
+    if (track.error || !track.data) throw new Error("This track is not available for indexing.");
+    try {
+      const { indexPublishedTracks } = await import("./leaderboard-search.server");
+      await indexPublishedTracks([track.data]);
+      return { indexed: true };
+    } catch {
+      return { indexed: false };
+    }
+  });
 
 // Public SSR reads use a fresh publishable client, never privileged access.
 export const readLeaderboard = createServerFn({ method: "GET" })

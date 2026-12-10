@@ -1,5 +1,8 @@
 # Tasks
 
+- [ ] Add AI-supported leaderboard search with typo matching across all published tracks.
+- [ ] Verify search, clearing, pagination, and voting with filtered results.
+
 - [x] Keep the leaderboard menu visible across pages and while scrolling.
 - [x] Fix missing leaderboard destination referenced by navigation and publishing.
 - [x] Add smooth scrolling, sway, and button interactions with reduced-motion support.

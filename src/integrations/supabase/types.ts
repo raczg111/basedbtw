@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      leaderboard_search_index: {
+        Row: {
+          content: string
+          embedding: string
+          model: string
+          track_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          content: string
+          embedding: string
+          model?: string
+          track_id: string
+        }
+        Update: {
+          content?: string
+          embedding?: string
+          model?: string
+          track_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "leaderboard_search_index_track_id_fkey"
+            columns: ["track_id"]
+            isOneToOne: true
+            referencedRelation: "published_tracks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       published_tracks: {
         Row: {
           artist: string
@@ -77,6 +107,26 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      search_song_leaderboard: {
+        Args: {
+          page_offset?: number
+          query_embedding?: string
+          search_text: string
+        }
+        Returns: {
+          artist: string
+          created_at: string
+          downvotes: number
+          id: string
+          is_owner: boolean
+          kind: string
+          my_vote: number
+          score: number
+          storage_path: string
+          title: string
+          upvotes: number
+        }[]
+      }
       song_leaderboard: {
         Args: { page_offset?: number }
         Returns: {
