@@ -28,7 +28,7 @@ Characterexplorer
 - **Image** — stretch a picture or video and download the exact size.
 - **Song** — change speed and pitch, add bass boost and distortion, record live takes, download MP3.
 - **Mashup** — put a song and a video on one timeline and export an MP4.
-- **Bratify** — upload a song and its lyrics, then get the classic brat lyric video: lowercase Arial words flashing on a flat colour, timed to where the singer actually sings them (not just the drum grid), in 1:1, 9:16 or 16:9.
+- **Bratify** - upload a song and its lyrics, then get the classic brat lyric video: lowercase Arial words flashing on a flat colour, timed to where the singer actually sings them (not just the drum grid). An AI listener hears the selected clip and places the words; the on-device vocal detector keeps it working when AI is unavailable. 1:1, 9:16 or 16:9.
 
 This project was built with [Lovable](https://lovable.dev).
 

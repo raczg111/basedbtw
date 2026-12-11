@@ -92,6 +92,108 @@ export function fallbackCues(lyrics: string, beats: number[], length: number): B
   return normalizeCues(cues, length);
 }
 
+/** AI listener audio: mono PCM at 16 kHz keeps a 30 s clip near 1 MB when base64 encoded. */
+export const BRAT_AI_RATE = 16000;
+
+/** Cut a clip from the decoded channels, average them to mono and downsample for the AI listener. */
+export function clipMono(
+  channels: Float32Array[],
+  rate: number,
+  start: number,
+  length: number,
+  targetRate = BRAT_AI_RATE,
+): Float32Array {
+  if (!channels.length || rate <= 0 || targetRate <= 0 || length <= 0) return new Float32Array();
+  const from = Math.max(0, Math.floor(start * rate));
+  const to = Math.min(
+    channels.reduce((end, channel) => Math.min(end, channel.length), Infinity),
+    Math.floor((start + length) * rate),
+  );
+  if (!isFinite(to) || to <= from) return new Float32Array();
+  const step = rate / targetRate;
+  const count = Math.max(1, Math.floor((to - from) / step));
+  const out = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const begin = from + Math.floor(i * step);
+    const end = Math.min(to, Math.max(begin + 1, from + Math.floor((i + 1) * step)));
+    let sum = 0;
+    for (let j = begin; j < end; j++) {
+      let mixed = 0;
+      for (const channel of channels) mixed += channel[j] ?? 0;
+      sum += mixed / channels.length;
+    }
+    out[i] = sum / (end - begin);
+  }
+  return out;
+}
+
+/** 16-bit mono WAV, encoded in the browser so the AI listener never waits for the FFmpeg wasm download. */
+export function wavBytes(samples: Float32Array, rate: number): Uint8Array {
+  const dataLength = samples.length * 2;
+  const bytes = new Uint8Array(44 + dataLength);
+  const view = new DataView(bytes.buffer);
+  const ascii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  ascii(0, "RIFF");
+  view.setUint32(4, 36 + dataLength, true);
+  ascii(8, "WAVE");
+  ascii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, Math.round(rate), true);
+  view.setUint32(28, Math.round(rate) * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  ascii(36, "data");
+  view.setUint32(40, dataLength, true);
+  for (let i = 0; i < samples.length; i++) {
+    const value = Math.max(-1, Math.min(1, samples[i] ?? 0));
+    view.setInt16(44 + i * 2, Math.round(value * 32767), true);
+  }
+  return bytes;
+}
+
+/** Chunked so a one megabyte clip doesn't blow the argument limit of String.fromCharCode. */
+export function base64Bytes(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk)
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  return btoa(binary);
+}
+
+/** Read the cues the AI listener returns, tolerating code fences and extra prose. */
+export function readAiCues(text: string, length: number): BratCue[] {
+  const from = text.indexOf("{");
+  const to = text.lastIndexOf("}");
+  if (from < 0 || to <= from) return [];
+  try {
+    const parsed = JSON.parse(text.slice(from, to + 1)) as { cues?: unknown };
+    if (!Array.isArray(parsed.cues)) return [];
+    const cues: BratCue[] = [];
+    for (const item of parsed.cues) {
+      if (!item || typeof item !== "object") continue;
+      const {
+        text: cueText,
+        start,
+        end,
+      } = item as {
+        text?: unknown;
+        start?: unknown;
+        end?: unknown;
+      };
+      if (typeof cueText !== "string" || typeof start !== "number" || typeof end !== "number")
+        continue;
+      cues.push({ text: cueText, start, end });
+    }
+    return normalizeCues(cues, length);
+  } catch {
+    return [];
+  }
+}
+
 export type VocalPhrase = { start: number; end: number; energy: number };
 export type VocalAnalysis = { phrases: VocalPhrase[]; onsets: number[] };
 

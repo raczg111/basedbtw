@@ -136,10 +136,41 @@ describe("Bratify", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "AI align" }));
     await waitFor(() =>
-      expect(screen.getByText(/AI lined up 2 lyric flashes/)).toBeInTheDocument(),
+      expect(screen.getByText(/AI heard the singer and timed 2 lyric flashes/)).toBeInTheDocument(),
     );
     expect(alignBratLyrics).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ lyrics: "one two" }) }),
     );
+  });
+
+  it("listens with the AI detector automatically, without pressing the button", async () => {
+    alignBratLyrics.mockResolvedValue({
+      ai: true,
+      cues: [{ text: "one two", start: 0, end: 3 }],
+    });
+    const { container } = render(<Bratify />);
+    uploadSong(container);
+    await waitFor(() => expect(screen.getByText(/word hits|No vocals found/)).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("textbox", { name: "Lyrics" }), {
+      target: { value: "one two" },
+    });
+    await waitFor(() => expect(screen.getByText(/AI heard the singer/)).toBeInTheDocument(), {
+      timeout: 4000,
+    });
+    expect(screen.getByText("AI timed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Re-time with AI" })).toBeInTheDocument();
+  });
+
+  it("keeps the voice-band timing when AI is unavailable", async () => {
+    alignBratLyrics.mockRejectedValue(new Error("configuration_error"));
+    const { container } = render(<Bratify />);
+    uploadSong(container);
+    await waitFor(() => expect(screen.getByText(/word hits|No vocals found/)).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("textbox", { name: "Lyrics" }), {
+      target: { value: "one two" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "AI align" }));
+    await waitFor(() => expect(screen.getByText(/voice-band timing stays on/)).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Make brat video" })).toBeEnabled();
   });
 });

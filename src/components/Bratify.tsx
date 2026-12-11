@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Pause, Play, Sparkles } from "lucide-react";
 import { DropZone } from "./DropZone";
 import { Slider } from "./ImageStretcher";
@@ -8,11 +8,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { exportBratVideo, type ExportedFile } from "@/lib/media-export";
 import { alignBratLyrics } from "@/lib/bratify.functions";
 import {
+  BRAT_AI_RATE,
   BRAT_ASPECTS,
   BRAT_LENGTHS,
   BRAT_PALETTE,
   analyzeVocals,
+  base64Bytes,
   clipLength,
+  clipMono,
   clipStartMax,
   contrastText,
   cueAt,
@@ -23,6 +26,7 @@ import {
   paintBratFrame,
   shiftCues,
   vocalCues,
+  wavBytes,
   type BratAspect,
   type BratCue,
   type BratLength,
@@ -66,6 +70,11 @@ export function Bratify() {
   const graph = useRef<AudioGraph | null>(null);
   const analysis = useRef(0);
   const exportVersion = useRef(0);
+  const aiTicket = useRef(0);
+  const aiKey = useRef("");
+  const aiAttempt = useRef("");
+  const aiCues = useRef<BratCue[]>([]);
+  const audioCache = useRef<{ key: string; data: string } | null>(null);
 
   const [source, setSource] = useState<File | null>(null);
   const [url, setUrl] = useState("");
@@ -113,14 +122,26 @@ export function Bratify() {
       clipWindow ? analyzeVocals(clipWindow.samples, clipWindow.rate) : { phrases: [], onsets: [] },
     [clipWindow],
   );
-  const sung = sync === "vocals" && clipVocals.phrases.length > 0;
-
   const [cues, setCues] = useState<BratCue[]>([]);
+  const sung = sync === "vocals" && clipVocals.phrases.length > 0;
+  const aiKeyValue = `${source?.name ?? ""}|${source?.size ?? 0}|${start.toFixed(2)}|${clip.toFixed(2)}|${lyrics}`;
   useEffect(() => {
+    if (aiKey.current !== aiKeyValue) {
+      aiKey.current = "";
+      aiCues.current = [];
+    }
     setCues(sung ? vocalCues(lyrics, clipVocals, clip) : fallbackCues(lyrics, clipBeats, clip));
     setAiUsed(false);
     setAiNote("");
-  }, [lyrics, clipBeats, clipVocals, clip, sung]);
+  }, [lyrics, clipBeats, clipVocals, clip, sung, aiKeyValue]);
+
+  /** Put a previous AI result back when the user flicks between the singer and the beat grid. */
+  useEffect(() => {
+    if (sync === "vocals" && aiKey.current === aiKeyValue && aiCues.current.length) {
+      setCues(aiCues.current);
+      setAiUsed(true);
+    }
+  }, [sync, aiKeyValue]);
 
   const timed = useMemo(() => shiftCues(cues, nudge), [cues, nudge]);
   const segments = useMemo(() => cuesToSegments(timed, clip), [timed, clip]);
@@ -255,31 +276,77 @@ export function Bratify() {
     setTime(value);
   };
 
-  const align = async () => {
-    if (!source || !lyrics.trim()) return;
-    setAligning(true);
-    setAiNote("");
-    try {
-      const result = await alignBratLyrics({
-        data: {
-          lyrics: lyrics.slice(0, 4000),
-          length: clip,
-          beats: sung ? clipVocals.onsets : clipBeats,
-        },
-      });
-      if (result.ai && result.cues.length) {
-        setCues(normalizeCues(result.cues, clip));
-        setAiUsed(true);
-        setAiNote(`AI lined up ${result.cues.length} lyric flashes with the singer.`);
-      } else {
-        setAiNote("AI alignment isn't available right now, so the word timing stays on.");
+  /** Base64 WAV of the selected clip, cached so re-timing after a lyrics edit skips the encode. */
+  const clipAudio = useCallback(() => {
+    const key = `${source?.name ?? ""}|${source?.size ?? 0}|${start.toFixed(2)}|${clip.toFixed(2)}`;
+    if (audioCache.current?.key === key) return audioCache.current.data;
+    if (!decoded) return "";
+    const channels: Float32Array[] = [];
+    for (let i = 0; i < decoded.numberOfChannels; i++) channels.push(decoded.getChannelData(i));
+    const mono = clipMono(channels, decoded.sampleRate, start, clip);
+    if (!mono.length) return "";
+    const data = base64Bytes(wavBytes(mono, BRAT_AI_RATE));
+    audioCache.current = { key, data };
+    return data;
+  }, [source, decoded, start, clip]);
+
+  const detect = useCallback(
+    async (mode: "auto" | "manual") => {
+      if (!source || !lyrics.trim()) return;
+      const key = aiKeyValue;
+      if (mode === "auto" && aiAttempt.current === key) return;
+      aiAttempt.current = key;
+      const ticket = ++aiTicket.current;
+      setAligning(true);
+      if (mode === "manual") setAiNote("");
+      try {
+        const result = await alignBratLyrics({
+          data: {
+            lyrics: lyrics.slice(0, 4000),
+            length: clip,
+            onsets: (sung ? clipVocals.onsets : clipBeats).slice(0, 400),
+            audio: clipAudio() || undefined,
+          },
+        });
+        if (aiTicket.current !== ticket) return;
+        if (result.ai && result.cues.length) {
+          aiKey.current = key;
+          aiCues.current = normalizeCues(result.cues, clip);
+          setCues(aiCues.current);
+          setAiUsed(true);
+          setAiNote(`AI heard the singer and timed ${aiCues.current.length} lyric flashes.`);
+        } else {
+          setAiUsed(false);
+          setAiNote(
+            mode === "manual"
+              ? "AI timing isn't available right now, so the voice-band timing stays on."
+              : "",
+          );
+        }
+      } catch {
+        if (aiTicket.current !== ticket) return;
+        setAiUsed(false);
+        setAiNote(
+          mode === "manual"
+            ? "AI timing isn't available right now, so the voice-band timing stays on."
+            : "",
+        );
+      } finally {
+        if (aiTicket.current === ticket) setAligning(false);
       }
-    } catch {
-      setAiNote("AI alignment isn't available right now, so the word timing stays on.");
-    } finally {
-      setAligning(false);
-    }
-  };
+    },
+    [aiKeyValue, source, lyrics, clip, sung, clipVocals, clipBeats, clipAudio],
+  );
+
+  const align = () => detect("manual");
+
+  /** Listen to the singer automatically once the clip is decoded, and again after a re-clip. */
+  useEffect(() => {
+    if (sync !== "vocals" || !source || !lyrics.trim() || !decoded) return;
+    if (aiAttempt.current === aiKeyValue) return;
+    const timer = setTimeout(() => void detect("auto"), 800);
+    return () => clearTimeout(timer);
+  }, [sync, source, lyrics, decoded, aiKeyValue, detect]);
 
   const save = async () => {
     if (!source || !lyrics.trim() || !segments.length) return;
@@ -376,7 +443,7 @@ export function Bratify() {
             disabled={!source || !lyrics.trim() || aligning || busy}
           >
             <Sparkles />
-            {aligning ? "Aligning…" : "AI align"}
+            {aligning ? "Listening…" : aiUsed ? "Re-time with AI" : "AI align"}
           </Button>
         </div>
         <Textarea
@@ -419,6 +486,11 @@ export function Bratify() {
           Singer's words lands each flash on a sung syllable. Beat grid is for instrumentals or when
           the vocal is buried in the mix.
         </p>
+        {aligning && (
+          <p className="text-xs text-muted-foreground" aria-live="polite">
+            AI is listening to the singer to place each word…
+          </p>
+        )}
         {aiNote && (
           <p className="text-xs text-muted-foreground" aria-live="polite">
             {aiNote}

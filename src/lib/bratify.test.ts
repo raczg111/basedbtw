@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   analyzeVocals,
+  base64Bytes,
   clipAnalysis,
   clipLength,
+  clipMono,
   clipStartMax,
   contrastText,
   cuesToSegments,
@@ -10,9 +12,11 @@ import {
   fitBratLayout,
   normalizeCues,
   paintBratFrame,
+  readAiCues,
   relativeLuminance,
   shiftCues,
   vocalCues,
+  wavBytes,
   wrapBratLines,
   type VocalAnalysis,
 } from "./bratify";
@@ -213,5 +217,70 @@ describe("brat look", () => {
     } as unknown as CanvasRenderingContext2D;
     paintBratFrame(ctx, { text: "   ", background: "#000000", width: 200, height: 200 });
     expect(fillText).not.toHaveBeenCalled();
+  });
+});
+
+describe("brat AI listener audio", () => {
+  it("mixes channels to mono and downsamples to 16 kHz", () => {
+    const rate = 48000;
+    const left = new Float32Array(rate * 2).fill(0.5);
+    const right = new Float32Array(rate * 2).fill(0.25);
+    const mono = clipMono([left, right], rate, 0.5, 1);
+    expect(mono.length).toBe(16000);
+    expect(mono[0]).toBeCloseTo(0.375, 5);
+    expect(mono[mono.length - 1]).toBeCloseTo(0.375, 5);
+  });
+
+  it("cuts only the selected clip window", () => {
+    const rate = 1000;
+    const samples = new Float32Array(rate * 4);
+    samples.fill(1, rate, rate * 2);
+    const mono = clipMono([samples], rate, 1, 1, rate);
+    expect(mono.length).toBe(1000);
+    expect(mono.every((value) => value === 1)).toBe(true);
+  });
+
+  it("writes a 16-bit mono WAV header and samples", () => {
+    const bytes = wavBytes(new Float32Array([0, 1, -1]), 16000);
+    const view = new DataView(bytes.buffer);
+    expect(bytes.length).toBe(44 + 6);
+    expect(String.fromCharCode(...bytes.subarray(0, 4))).toBe("RIFF");
+    expect(String.fromCharCode(...bytes.subarray(8, 12))).toBe("WAVE");
+    expect(view.getUint16(22, true)).toBe(1);
+    expect(view.getUint32(24, true)).toBe(16000);
+    expect(view.getUint16(34, true)).toBe(16);
+    expect(view.getInt16(44, true)).toBe(0);
+    expect(view.getInt16(48, true)).toBe(-32767);
+  });
+
+  it("base64 encodes a clip for the gateway", () => {
+    expect(base64Bytes(new Uint8Array([104, 105]))).toBe("aGk=");
+    expect(base64Bytes(new Uint8Array(40000).fill(65)).length).toBeGreaterThan(53200);
+  });
+
+  it("reads cues from a reply with code fences or prose", () => {
+    const cues = readAiCues(
+      'Here you go:\n```json\n{"cues":[{"text":"Hello","start":0.4,"end":1.2}]}\n```',
+      4,
+    );
+    expect(cues).toEqual([{ text: "hello", start: 0.4, end: 1.2 }]);
+    expect(readAiCues("no json here", 4)).toEqual([]);
+  });
+
+  it("drops cues that are out of order or out of range", () => {
+    const cues = readAiCues(
+      JSON.stringify({
+        cues: [
+          { text: "late", start: 9, end: 12 },
+          { text: "first", start: 1, end: 2 },
+          { text: "broken", start: "x", end: 3 },
+        ],
+      }),
+      10,
+    );
+    expect(cues.map((cue) => [cue.text, cue.start])).toEqual([
+      ["first", 1],
+      ["late", 9],
+    ]);
   });
 });

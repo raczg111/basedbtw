@@ -5,6 +5,7 @@
 
 - [x] Add the Bratify menu: song plus lyrics, colour palette, 1:1/9:16/16:9, 15/30s clips, live preview and MP4 export.
 - [x] Time brat flashes to detected sung words instead of the drum grid, with a beat-grid fallback for instrumentals.
+- [x] Add the AI listener: send the selected clip to the gateway so the model hears the real vocal and auto-times the lyrics, with the on-device detector as the fallback.
 - [x] Verify vocal sync, word counts, and the FFmpeg brat export with real audio.
 
 - [x] Keep the leaderboard menu visible across pages and while scrolling.

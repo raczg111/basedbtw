@@ -42,4 +42,5 @@ use the editor.
 - Leaderboard search combines database typo matching with Gemini Embedding 2 at its native dimension; store published-track vectors in a service-only index and return bounded public results, never private audio.
 - Keep submitted leaderboard search in URL state and Query keys; overlay personal votes by returned track IDs so filtered results retain the same order and ownership controls.
 - Bratify stays fully client-side: decode the song once, analyse only the selected clip window, and paint preview and export frames with the same `paintBratFrame` so the MP4 matches the canvas.
-- Time brat flashes with `analyzeVocals` (vocal-band phrases plus word attacks) and keep `fallbackCues` on detected beats for instrumentals; the AI align call receives the same attack times so it snaps words to the singer.
+- Time brat flashes with `analyzeVocals` (vocal-band phrases plus word attacks) and keep `fallbackCues` on detected beats for instrumentals; the AI listener sends the selected clip (16 kHz mono WAV, base64) to the gateway so the model hears the singer and auto-times the words, with the on-device detector as the fallback.
+- Cache the encoded AI clip per song/start/length and keep one in-flight AI request per song, clip and lyrics key so re-clipping and typing never double-charge or fight over the cue list.
