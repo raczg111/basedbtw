@@ -23,7 +23,7 @@ const cueJsonSchema = {
 } as const;
 
 const timingRules = (length: number) =>
-  `Return ONE cue per WORD, in the exact order of the lyrics. Each cue must be a single lowercase word with "start" and "end" in seconds (0 to ${length.toFixed(2)}). The "end" of a word is the "start" of the next word — the word lasts exactly as long as the singer sings it. Do NOT group words. Do NOT invent words. Skip any lyric line the singer does not sing in this clip. Leave instrumental gaps with no cues at all. Reply with JSON only.`;
+  `Return ONE cue per WORD in the exact order of the lyrics. Each cue: {"text": "word", "start": seconds, "end": seconds}. The "end" of each word equals the "start" of the next word — the flash lasts exactly as long as the singer sings it. Times in seconds from 0 to ${length.toFixed(2)}. Do NOT group words. Do NOT invent words. Skip any lyric line not sung in this clip. Leave instrumental gaps with NO cues. Reply with JSON only.`;
 
 export type AiAlignInput = {
   lyrics: string;
@@ -33,15 +33,17 @@ export type AiAlignInput = {
   audio?: string | undefined;
 };
 
-/** Text-only fallback: a model places each word on the attack times the browser detected. */
+/** Text-only fallback: model places each word on the browser's detected attack times. */
 async function guessCues(lyrics: string, length: number, onsets: number[]) {
   const words = lyrics.toLowerCase().split(/\s+/).filter(Boolean);
-  const prompt = `You make "brat" style lyric videos: one lowercase word per flash.
-Clip length: ${length.toFixed(2)} seconds. Detected sung word attack times (seconds): ${onsets.join(", ") || "none"}.
+  const prompt = `You make "brat" style lyric videos: ONE lowercase word per flash, frame-accurate.
+Clip length: ${length.toFixed(2)}s. Browser detected these SUNG WORD ATTACKS (onsets) in seconds:
+${onsets.length ? onsets.map((t, i) => `${i}: ${t.toFixed(3)}`).join("\n") : "NONE"}
+
 Lyrics (${words.length} words):
 ${lyrics}
 
-${timingRules(length)} Use the attack times so each word starts when the singer sings it and ends when the next word starts. Return JSON only.`;
+${timingRules(length)} HARD RULE: Each word's "start" MUST match the corresponding onset above. Word 0 starts at onset 0, word 1 at onset 1, etc. If there are more words than onsets, distribute the remaining words evenly after the last onset. If fewer words, stop early. The "end" of each word = "start" of the next word (or clip end for the last). Do NOT delay words — start exactly at the onset. Return JSON only.`;
   const stream = await streamResponse({
     model: "openai/gpt-6-astra",
     input: prompt,
@@ -60,22 +62,32 @@ ${timingRules(length)} Use the attack times so each word starts when the singer 
   return text;
 }
 
-/** The real detector: the model listens to the clip and reports when each word is sung. */
+/** The real detector: the model listens to the clip and transcribes with precise timestamps. */
 async function listenCues(lyrics: string, length: number, onsets: number[], audio: string) {
   const words = lyrics.toLowerCase().split(/\s+/).filter(Boolean);
-  const prompt = `You are timing a "brat" style lyric video: ONE lowercase word per flash.
-The attached audio is the exact clip that will be posted. It is ${length.toFixed(2)} seconds long.
-The lyrics, in order (${words.length} words):
+  const prompt = `You are timing a "brat" lyric video. The attached 16 kHz mono WAV is the EXACT ${length.toFixed(2)}s clip that will be posted.
+
+Your task: TRANSCRIBE the vocal with WORD-LEVEL timestamps, then map each transcribed word to the user's lyrics in order.
+
+LYRICS (${words.length} words, in order):
 ${lyrics}
 
-${timingRules(length)} Listen to the vocal — each word's "end" must match exactly when the singer stops singing that word and the next word begins. Do not use the drums. If a lyric line isn't sung in this clip, omit it. If no vocal is audible, return {"cues": []}. Reply with JSON only.`;
+STEP 1 — Listen and transcribe: For each word you HEAR the singer sing in this clip, note its exact start and end time (seconds, 3 decimals). Only include words actually sung in this clip.
+
+STEP 2 — Align to lyrics: Walk through the user's lyrics in order. For each lyric word, assign the start/end of the corresponding sung word you transcribed. If the singer skips a lyric word, omit that cue. If the singer sings extra words not in the lyrics, ignore them. Each cue's "end" = next cue's "start". The last word ends at the clip end or when singing stops.
+
+${timingRules(length)} CRITICAL:
+- Do NOT guess — only use what you HEAR in the audio.
+- Be EARLY, not late: a word's "start" is the instant the vowel begins (onset), not after.
+- If the vocal is buried/unclear, return {"cues": []} rather than guessing.
+- Reply with JSON only.`;
   const completion = await generateChatCompletion({
     model: "google/gemini-3.7-flash",
     messages: [
       {
         role: "system",
         content:
-          "You transcribe singing and time karaoke lyrics. One word per cue, precise start and end. JSON only.",
+          "You are a forced-aligner for karaoke. Transcribe singing with millisecond onset/offset precision, then map to provided lyrics. One word per cue. JSON only.",
       },
       {
         role: "user",
