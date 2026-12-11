@@ -72,6 +72,61 @@ export function normalizeCues(cues: BratCue[], length: number): BratCue[] {
   return sorted.filter((c) => c.end - c.start >= 0.05);
 }
 
+/**
+ * Snap each AI cue to the nearest vocal-band onset.
+ * AI gets word order right; local audio analysis gets exact onset timing.
+ * @param cues - AI cues (one word each, in order)
+ * @param onsets - Browser's vocal-band onsets (seconds from clip start)
+ * @param length - Clip length
+ * @param maxSnap - Maximum distance to snap (seconds). Default 0.12.
+ */
+export function refineCuesWithOnsets(
+  cues: BratCue[],
+  onsets: number[],
+  length: number,
+  maxSnap = 0.12,
+): BratCue[] {
+  if (!cues.length || !onsets.length) return cues;
+  const refined: BratCue[] = [];
+  let onsetIdx = 0;
+  for (let i = 0; i < cues.length; i++) {
+    const cue = cues[i];
+    if (!cue) continue;
+    const idealStart = cue.start;
+    // Find the closest onset to this word's start
+    let bestIdx = onsetIdx;
+    let bestDist = Infinity;
+    for (let k = onsetIdx; k < onsets.length; k++) {
+      const onset = onsets[k];
+      if (onset === undefined) continue;
+      const dist = Math.abs(onset - idealStart);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = k;
+      } else if (onset > idealStart + maxSnap) {
+        break; // onsets are sorted; further ones will be even farther
+      }
+    }
+    const bestOnset = onsets[bestIdx];
+    const snappedStart = bestDist <= maxSnap && bestOnset !== undefined ? bestOnset : idealStart;
+    const nextCue = cues[i + 1];
+    const nextIdeal = nextCue ? nextCue.start : length;
+    // End is the next word's snapped start (or clip end for last word)
+    // We'll compute ends in a second pass
+    refined.push({ text: cue.text, start: snappedStart, end: nextIdeal });
+    onsetIdx = Math.min(bestIdx + 1, onsets.length - 1);
+  }
+  // Second pass: fix ends to be next word's start, clamp to clip
+  for (let i = 0; i < refined.length; i++) {
+    const current = refined[i];
+    if (!current) continue;
+    const next = refined[i + 1];
+    const nextStart = next ? next.start : length;
+    current.end = Math.min(nextStart, length);
+  }
+  return normalizeCues(refined, length);
+}
+
 /** Fallback when AI is unavailable: one or two words per beat, evenly spaced when the song has no clear beat. */
 export function fallbackCues(lyrics: string, beats: number[], length: number): BratCue[] {
   const words = lyricWords(lyrics);

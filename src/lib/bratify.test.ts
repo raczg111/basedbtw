@@ -14,6 +14,7 @@ import {
   paintBratFrame,
   parseAiCues,
   readAiCues,
+  refineCuesWithOnsets,
   relativeLuminance,
   shiftCues,
   vocalCues,
@@ -285,5 +286,49 @@ describe("brat AI listener audio", () => {
       ["first", 1],
       ["late", 9],
     ]);
+  });
+});
+
+describe("refineCuesWithOnsets", () => {
+  it("snaps each word to the nearest onset within tolerance", () => {
+    const cues = [
+      { text: "one", start: 0.52, end: 1.02 },
+      { text: "two", start: 1.02, end: 1.52 },
+      { text: "three", start: 1.52, end: 2.02 },
+    ];
+    const onsets = [0.5, 1.0, 1.5]; // precise onsets
+    const refined = refineCuesWithOnsets(cues, onsets, 3);
+    expect(refined.map((c) => [c.text, Number(c.start.toFixed(2)), Number(c.end.toFixed(2))])).toEqual([
+      ["one", 0.5, 1.0],
+      ["two", 1.0, 1.5],
+      ["three", 1.5, 3.0], // last word ends at clip end
+    ]);
+  });
+
+  it("does not snap when onset is too far", () => {
+    const cues = [{ text: "one", start: 0.5, end: 1.0 }];
+    const onsets = [1.5]; // too far (1.0s away, maxSnap=0.12)
+    const refined = refineCuesWithOnsets(cues, onsets, 3);
+    expect(refined[0]?.start).toBe(0.5);
+  });
+
+  it("handles more words than onsets", () => {
+    const cues = [
+      { text: "one", start: 0.1, end: 0.6 },
+      { text: "two", start: 0.6, end: 1.1 },
+      { text: "three", start: 1.1, end: 1.6 },
+    ];
+    const onsets = [0.1]; // only one onset
+    const refined = refineCuesWithOnsets(cues, onsets, 3);
+    expect(refined[0]?.start).toBe(0.1);
+    expect(refined[1]?.start).toBe(0.6); // no onset to snap to, keeps original
+    expect(refined[2]?.start).toBe(1.1);
+  });
+
+  it("handles more onsets than words", () => {
+    const cues = [{ text: "one", start: 0.52, end: 1.02 }];
+    const onsets = [0.5, 1.0, 1.5, 2.0];
+    const refined = refineCuesWithOnsets(cues, onsets, 3);
+    expect(refined[0]?.start).toBe(0.5); // snaps to closest
   });
 });

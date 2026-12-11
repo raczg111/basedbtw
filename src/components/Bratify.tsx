@@ -24,6 +24,7 @@ import {
   fallbackCues,
   normalizeCues,
   paintBratFrame,
+  refineCuesWithOnsets,
   shiftCues,
   vocalCues,
   wavBytes,
@@ -311,10 +312,19 @@ export function Bratify() {
         if (aiTicket.current !== ticket) return;
         if (result.ai && result.cues.length) {
           aiKey.current = key;
-          aiCues.current = normalizeCues(result.cues, clip);
+          // Snap AI word timings to the precise vocal-band onsets we detected locally
+          const refined = refineCuesWithOnsets(
+            result.cues,
+            clipVocals.onsets,
+            clip,
+            0.12,
+          );
+          aiCues.current = normalizeCues(refined, clip);
           setCues(aiCues.current);
           setAiUsed(true);
-          setAiNote(`AI heard the singer and timed ${aiCues.current.length} lyric flashes.`);
+          setAiNote(
+            `AI heard the singer and timed ${aiCues.current.length} lyric flashes — snapped to vocal onsets.`,
+          );
         } else if (result.heard) {
           setAiUsed(false);
           setAiNote(
