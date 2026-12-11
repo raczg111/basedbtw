@@ -288,3 +288,44 @@ export async function exportMashup(
     }
   });
 }
+
+/** Brat lyric video: one still frame per lyric flash, joined with exact durations, plus the trimmed song. */
+export async function exportBratVideo(
+  frames: { png: Uint8Array; duration: number }[],
+  audio: File,
+  start: number,
+  length: number,
+  onProgress: ExportProgress,
+): Promise<ExportedFile> {
+  return runExclusive(async () => {
+    const ffmpeg = await getFFmpeg();
+    const id = ++fileId;
+    const { fetchFile } = await import("@ffmpeg/util");
+    const audioName = `brat-audio-${id}`, list = `brat-${id}.txt`, output = `brat-${id}.mp4`;
+    const names = frames.map((_, i) => `brat-${id}-${i}.png`);
+    const progress = ({ progress: value }: { progress: number }) => { if (Number.isFinite(value)) onProgress(Math.max(0, Math.min(1, value))); };
+    try {
+      await ffmpeg.writeFile(audioName, await fetchFile(audio));
+      for (let i = 0; i < frames.length; i++) await ffmpeg.writeFile(names[i], frames[i].png);
+      const lines = frames.map((f, i) => `file '${names[i]}'\nduration ${f.duration.toFixed(3)}`);
+      await ffmpeg.writeFile(list, new TextEncoder().encode(`${lines.join("\n")}\nfile '${names[names.length - 1]}'\n`));
+      ffmpeg.on("progress", progress);
+      const code = await ffmpeg.exec([
+        "-f", "concat", "-safe", "0", "-i", list,
+        "-ss", num(start), "-t", num(length), "-i", audioName,
+        "-map", "0:v", "-map", "1:a",
+        "-vf", "fps=30,format=yuv420p",
+        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
+        "-c:a", "aac", "-b:a", "160k", "-t", num(length), "-movflags", "+faststart", output,
+      ]);
+      if (code !== 0) throw new Error("The brat video couldn't be made. Try another song.");
+      const data = await ffmpeg.readFile(output);
+      if (typeof data === "string") throw new Error("The converter returned an invalid file.");
+      onProgress(1);
+      return { blob: new Blob([new Uint8Array(data).buffer], { type: "video/mp4" }), filename: `${outputBasename(audio.name)}-brat.mp4` };
+    } finally {
+      ffmpeg.off("progress", progress);
+      await Promise.allSettled([audioName, list, output, ...names].map((n) => ffmpeg.deleteFile(n)));
+    }
+  });
+}
