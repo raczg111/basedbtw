@@ -12,6 +12,7 @@ import {
   fitBratLayout,
   normalizeCues,
   paintBratFrame,
+  parseAiCues,
   readAiCues,
   relativeLuminance,
   shiftCues,
@@ -265,6 +266,8 @@ describe("brat AI listener audio", () => {
     );
     expect(cues).toEqual([{ text: "hello", start: 0.4, end: 1.2 }]);
     expect(readAiCues("no json here", 4)).toEqual([]);
+    expect(parseAiCues("no json here", 4)).toBeNull();
+    expect(parseAiCues('{"cues":[]}', 4)).toEqual([]);
   });
 
   it("drops cues that are out of order or out of range", () => {

@@ -315,6 +315,11 @@ export function Bratify() {
           setCues(aiCues.current);
           setAiUsed(true);
           setAiNote(`AI heard the singer and timed ${aiCues.current.length} lyric flashes.`);
+        } else if (result.heard) {
+          setAiUsed(false);
+          setAiNote(
+            "AI listened but found no sung words in this clip — move Start at to the verse, or keep the voice-band timing.",
+          );
         } else {
           setAiUsed(false);
           setAiNote(

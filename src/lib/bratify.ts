@@ -165,13 +165,13 @@ export function base64Bytes(bytes: Uint8Array): string {
 }
 
 /** Read the cues the AI listener returns, tolerating code fences and extra prose. */
-export function readAiCues(text: string, length: number): BratCue[] {
+export function parseAiCues(text: string, length: number): BratCue[] | null {
   const from = text.indexOf("{");
   const to = text.lastIndexOf("}");
-  if (from < 0 || to <= from) return [];
+  if (from < 0 || to <= from) return null;
   try {
     const parsed = JSON.parse(text.slice(from, to + 1)) as { cues?: unknown };
-    if (!Array.isArray(parsed.cues)) return [];
+    if (!Array.isArray(parsed.cues)) return null;
     const cues: BratCue[] = [];
     for (const item of parsed.cues) {
       if (!item || typeof item !== "object") continue;
@@ -190,8 +190,13 @@ export function readAiCues(text: string, length: number): BratCue[] {
     }
     return normalizeCues(cues, length);
   } catch {
-    return [];
+    return null;
   }
+}
+
+/** Same parse, but an empty list when the model's reply can't be read. */
+export function readAiCues(text: string, length: number): BratCue[] {
+  return parseAiCues(text, length) ?? [];
 }
 
 export type VocalPhrase = { start: number; end: number; energy: number };

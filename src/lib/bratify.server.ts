@@ -1,5 +1,5 @@
 import { GatewayError, generateChatCompletion, streamResponse } from "@lovable.dev/ai-gateway";
-import { readAiCues } from "./bratify";
+import { parseAiCues } from "./bratify";
 
 const cueJsonSchema = {
   type: "object",
@@ -92,15 +92,19 @@ export async function aiAlignLyrics({ lyrics, length, onsets, audio }: AiAlignIn
     const text = audio
       ? await listenCues(lyrics, length, onsets, audio)
       : await guessCues(lyrics, length, onsets);
-    const cues = readAiCues(text, length);
-    if (!cues.length) {
-      console.warn("Bratify AI returned no usable cues", audio ? "audio" : "text");
-      return { cues: [], ai: false };
+    const cues = parseAiCues(text, length);
+    if (cues === null) {
+      console.warn("Bratify AI returned unreadable cues");
+      return { cues: [], ai: false, heard: false };
     }
-    return { cues, ai: true };
+    if (!cues.length) {
+      console.warn("Bratify AI heard no sung words in the clip");
+      return { cues: [], ai: false, heard: true };
+    }
+    return { cues, ai: true, heard: true };
   } catch (error) {
     if (error instanceof GatewayError) console.warn("Bratify AI failed", error.code, error.ids);
     else console.warn("Bratify AI returned invalid output");
-    return { cues: [], ai: false };
+    return { cues: [], ai: false, heard: false };
   }
 }

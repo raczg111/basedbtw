@@ -173,4 +173,18 @@ describe("Bratify", () => {
     await waitFor(() => expect(screen.getByText(/voice-band timing stays on/)).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Make brat video" })).toBeEnabled();
   });
+
+  it("asks for a clip with vocals when AI hears none", async () => {
+    alignBratLyrics.mockResolvedValue({ ai: false, heard: true, cues: [] });
+    const { container } = render(<Bratify />);
+    uploadSong(container);
+    await waitFor(() => expect(screen.getByText(/word hits|No vocals found/)).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("textbox", { name: "Lyrics" }), {
+      target: { value: "one two" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "AI align" }));
+    await waitFor(() =>
+      expect(screen.getByText(/found no sung words in this clip/)).toBeInTheDocument(),
+    );
+  });
 });
