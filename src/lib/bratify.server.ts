@@ -23,7 +23,7 @@ const cueJsonSchema = {
 } as const;
 
 const timingRules = (length: number) =>
-  `Split the lyrics, in order, into short flashes of 1-4 words. Never invent words. Start every flash exactly when the singer sings it and end it when the next flash starts (the last one at the clip end). Leave instrumental gaps with no flash at all. Every time is in seconds from 0 to ${length.toFixed(2)} (the start of the clip).`;
+  `Return ONE cue per WORD, in the exact order of the lyrics. Each cue must be a single lowercase word with "start" and "end" in seconds (0 to ${length.toFixed(2)}). The "end" of a word is the "start" of the next word — the word lasts exactly as long as the singer sings it. Do NOT group words. Do NOT invent words. Skip any lyric line the singer does not sing in this clip. Leave instrumental gaps with no cues at all. Reply with JSON only.`;
 
 export type AiAlignInput = {
   lyrics: string;
@@ -33,14 +33,15 @@ export type AiAlignInput = {
   audio?: string | undefined;
 };
 
-/** Text-only fallback: a model places the words on the attack times the browser detected. */
+/** Text-only fallback: a model places each word on the attack times the browser detected. */
 async function guessCues(lyrics: string, length: number, onsets: number[]) {
-  const prompt = `You make "brat" style lyric videos (lowercase words flashing on a plain background).
+  const words = lyrics.toLowerCase().split(/\s+/).filter(Boolean);
+  const prompt = `You make "brat" style lyric videos: one lowercase word per flash.
 Clip length: ${length.toFixed(2)} seconds. Detected sung word attack times (seconds): ${onsets.join(", ") || "none"}.
-Lyrics:
+Lyrics (${words.length} words):
 ${lyrics}
 
-${timingRules(length)} Prefer the given attack times so the words land when the singer sings them, and give stronger attacks to stressed words. Return JSON only.`;
+${timingRules(length)} Use the attack times so each word starts when the singer sings it and ends when the next word starts. Return JSON only.`;
   const stream = await streamResponse({
     model: "openai/gpt-6-astra",
     input: prompt,
@@ -61,19 +62,20 @@ ${timingRules(length)} Prefer the given attack times so the words land when the 
 
 /** The real detector: the model listens to the clip and reports when each word is sung. */
 async function listenCues(lyrics: string, length: number, onsets: number[], audio: string) {
-  const prompt = `You are timing a "brat" style lyric video: lowercase words flash on a plain background.
-The attached audio is the exact clip that will be posted. It is ${length.toFixed(2)} seconds long and starts at the clip start.
-The user's lyrics, in order, are:
+  const words = lyrics.toLowerCase().split(/\s+/).filter(Boolean);
+  const prompt = `You are timing a "brat" style lyric video: ONE lowercase word per flash.
+The attached audio is the exact clip that will be posted. It is ${length.toFixed(2)} seconds long.
+The lyrics, in order (${words.length} words):
 ${lyrics}
 
-${timingRules(length)} Use the vocal you hear, not the drums: only show words the singer actually sings inside this clip, and drop any lyric line that is never sung in it. Rough energy onsets from the mix (seconds, hints only): ${onsets.join(", ") || "none"}. If the vocal cannot be heard at all, return {"cues": []}. Reply with JSON only.`;
+${timingRules(length)} Listen to the vocal — each word's "end" must match exactly when the singer stops singing that word and the next word begins. Do not use the drums. If a lyric line isn't sung in this clip, omit it. If no vocal is audible, return {"cues": []}. Reply with JSON only.`;
   const completion = await generateChatCompletion({
     model: "google/gemini-3.7-flash",
     messages: [
       {
         role: "system",
         content:
-          "You transcribe singing and time karaoke lyrics. Reply with a JSON object only, no commentary.",
+          "You transcribe singing and time karaoke lyrics. One word per cue, precise start and end. JSON only.",
       },
       {
         role: "user",
