@@ -9,17 +9,17 @@ export function detectBeats(samples: Float32Array, sampleRate: number, minGap = 
   const hop = 512, win = 1024, energies: number[] = [];
   for (let i = 0; i + win <= samples.length; i += hop) {
     let e = 0;
-    for (let j = i; j < i + win; j++) e += samples[j] * samples[j];
+    for (let j = i; j < i + win; j++) { const v = samples[j] ?? 0; e += v * v; }
     energies.push(e / win);
   }
   const beats: number[] = [];
   const span = 43;
   for (let i = 1; i < energies.length - 1; i++) {
     let sum = 0, n = 0;
-    for (let k = Math.max(0, i - span); k < Math.min(energies.length, i + span); k++) { sum += energies[k]; n++; }
-    const avg = sum / n, t = (i * hop) / sampleRate;
-    if (energies[i] > avg * 1.35 && energies[i] >= energies[i - 1] && energies[i] >= energies[i + 1] && energies[i] > 1e-5
-      && (!beats.length || t - beats[beats.length - 1] >= minGap)) beats.push(Number(t.toFixed(3)));
+    for (let k = Math.max(0, i - span); k < Math.min(energies.length, i + span); k++) { sum += energies[k] ?? 0; n++; }
+    const avg = sum / n, t = (i * hop) / sampleRate, e = energies[i] ?? 0, last = beats[beats.length - 1];
+    if (e > avg * 1.35 && e >= (energies[i - 1] ?? 0) && e >= (energies[i + 1] ?? 0) && e > 1e-5
+      && (last === undefined || t - last >= minGap)) beats.push(Number(t.toFixed(3)));
   }
   return beats;
 }
@@ -34,7 +34,7 @@ export function normalizeCues(cues: BratCue[], length: number): BratCue[] {
     .map((c) => ({ text: c.text.toLowerCase().trim(), start: Math.max(0, Math.min(length, c.start)), end: Math.max(0, Math.min(length, c.end)) }))
     .filter((c) => c.text && c.end > c.start)
     .sort((a, b) => a.start - b.start);
-  for (let i = 0; i < sorted.length - 1; i++) sorted[i].end = Math.min(sorted[i].end, sorted[i + 1].start);
+  for (let i = 0; i < sorted.length - 1; i++) { const a = sorted[i], b = sorted[i + 1]; if (a && b) a.end = Math.min(a.end, b.start); }
   return sorted.filter((c) => c.end - c.start >= 0.05);
 }
 
@@ -46,7 +46,7 @@ export function fallbackCues(lyrics: string, beats: number[], length: number): B
   const starts = beats.length ? [...beats] : Array.from({ length: Math.ceil(words.length / per) }, (_, i) => (i * length) / Math.ceil(words.length / per));
   const cues: BratCue[] = [];
   for (let i = 0, b = 0; i < words.length && b < starts.length; i += per, b++) {
-    cues.push({ text: words.slice(i, i + per).join(" "), start: starts[b], end: starts[b + 1] ?? length });
+    cues.push({ text: words.slice(i, i + per).join(" "), start: starts[b] ?? 0, end: starts[b + 1] ?? length });
   }
   return normalizeCues(cues, length);
 }

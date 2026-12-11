@@ -306,7 +306,7 @@ export async function exportBratVideo(
     const progress = ({ progress: value }: { progress: number }) => { if (Number.isFinite(value)) onProgress(Math.max(0, Math.min(1, value))); };
     try {
       await ffmpeg.writeFile(audioName, await fetchFile(audio));
-      for (let i = 0; i < frames.length; i++) await ffmpeg.writeFile(names[i], frames[i].png);
+      for (let i = 0; i < frames.length; i++) await ffmpeg.writeFile(names[i]!, frames[i]!.png);
       const lines = frames.map((f, i) => `file '${names[i]}'\nduration ${f.duration.toFixed(3)}`);
       await ffmpeg.writeFile(list, new TextEncoder().encode(`${lines.join("\n")}\nfile '${names[names.length - 1]}'\n`));
       ffmpeg.on("progress", progress);
