@@ -3,6 +3,10 @@
 - [ ] Add AI-supported leaderboard search with typo matching across all published tracks.
 - [ ] Verify search, clearing, pagination, and voting with filtered results.
 
+- [x] Add the Bratify menu: song plus lyrics, colour palette, 1:1/9:16/16:9, 15/30s clips, live preview and MP4 export.
+- [x] Time brat flashes to detected sung words instead of the drum grid, with a beat-grid fallback for instrumentals.
+- [x] Verify vocal sync, word counts, and the FFmpeg brat export with real audio.
+
 - [x] Keep the leaderboard menu visible across pages and while scrolling.
 - [x] Fix missing leaderboard destination referenced by navigation and publishing.
 - [x] Add smooth scrolling, sway, and button interactions with reduced-motion support.

@@ -67,7 +67,8 @@ export function distortionExpression(drive: number, character: string, channel =
   const k = 1 + (drive / 100) * 50;
   const sample = `val(${channel})`;
   if (character === "Hard") return `clip(${sample}*${k}*0.5,-1,1)`;
-  if (character === "Fuzz") return `if(gt(${sample},0),1-exp(-${k}*${sample}),-(1-exp(${k}*${sample}*0.5))*0.8)`;
+  if (character === "Fuzz")
+    return `if(gt(${sample},0),1-exp(-${k}*${sample}),-(1-exp(${k}*${sample}*0.5))*0.8)`;
   if (character === "Fold") return `sin(${sample}*(1+${(drive / 100) * 8})*PI/2)`;
   return `((exp(${2 * k}*${sample})-1)/(exp(${2 * k}*${sample})+1))/${Math.tanh(k)}`;
 }
@@ -82,7 +83,12 @@ async function convert<T>(
   return runExclusive(async () => {
     const ffmpeg = await getFFmpeg();
     const id = ++fileId;
-    const input = `input-${id}.${file.name.split(".").pop()?.replace(/[^a-z0-9]/gi, "") || "media"}`;
+    const input = `input-${id}.${
+      file.name
+        .split(".")
+        .pop()
+        ?.replace(/[^a-z0-9]/gi, "") || "media"
+    }`;
     const output = `output-${id}.${extension}`;
     const progress = ({ progress: value }: { progress: number; time: number }) => {
       if (Number.isFinite(value)) onProgress(Math.max(0, Math.min(1, value)));
@@ -101,7 +107,9 @@ async function convert<T>(
       const code = await ffmpeg.exec(makeArgs(input, output));
       if (code !== 0) {
         console.error("Media conversion failed", logs.join("\n"));
-        throw new Error(`The converter could not process this ${extension === "mp4" ? "video" : "song"}. Try another file.`);
+        throw new Error(
+          `The converter could not process this ${extension === "mp4" ? "video" : "song"}. Try another file.`,
+        );
       }
       const data = await ffmpeg.readFile(output);
       if (typeof data === "string") throw new Error("The converter returned an invalid file.");
@@ -125,17 +133,28 @@ export async function exportVideo(
     file,
     "mp4",
     (input, output) => [
-      "-i", input,
-      "-map", "0:v:0",
-      "-map", "0:a?",
-      "-vf", `scale=${evenExportSize(width)}:${evenExportSize(height)}:flags=fast_bilinear,setsar=1`,
-      "-c:v", "libx264",
-      "-preset", "ultrafast",
-      "-crf", "26",
-      "-tune", "fastdecode",
-      "-c:a", "aac",
-      "-b:a", "128k",
-      "-movflags", "+faststart",
+      "-i",
+      input,
+      "-map",
+      "0:v:0",
+      "-map",
+      "0:a?",
+      "-vf",
+      `scale=${evenExportSize(width)}:${evenExportSize(height)}:flags=fast_bilinear,setsar=1`,
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "26",
+      "-tune",
+      "fastdecode",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      "-movflags",
+      "+faststart",
       output,
     ],
     onProgress,
@@ -176,12 +195,17 @@ export async function exportSong(
     (input, output) => {
       const filter = songAudioFilter(settings);
       return [
-        "-i", input,
+        "-i",
+        input,
         "-vn",
-        "-filter_complex", filter,
-        "-map", "[out]",
-        "-c:a", "libmp3lame",
-        "-b:a", "128k",
+        "-filter_complex",
+        filter,
+        "-map",
+        "[out]",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "128k",
         output,
       ];
     },
@@ -223,7 +247,8 @@ export function distortLevels(amount: number) {
 export function mashupGraph(spec: MashupSpec) {
   const { video, audio } = spec;
   const total = Math.max(clipEnd(video), clipEnd(audio));
-  const w = evenExportSize(spec.width), h = evenExportSize(spec.height);
+  const w = evenExportSize(spec.width),
+    h = evenExportSize(spec.height);
   const level = distortLevels(spec.distort);
   const videoChain = [
     `trim=start=${num(video.trimStart)}:end=${num(video.trimEnd)}`,
@@ -242,8 +267,12 @@ export function mashupGraph(spec: MashupSpec) {
     videoChain.push(`scale=${w}:${h}:flags=fast_bilinear`);
   }
   videoChain.push("setsar=1");
-  const before = video.offset, after = Math.max(0, total - clipEnd(video));
-  if (before > 0.001 || after > 0.001) videoChain.push(`tpad=start_mode=add:start_duration=${num(before)}:stop_mode=add:stop_duration=${num(after)}:color=black`);
+  const before = video.offset,
+    after = Math.max(0, total - clipEnd(video));
+  if (before > 0.001 || after > 0.001)
+    videoChain.push(
+      `tpad=start_mode=add:start_duration=${num(before)}:stop_mode=add:stop_duration=${num(after)}:color=black`,
+    );
 
   const tail = [`volume=${(spec.volume / 100).toFixed(3)}`];
   if (audio.offset > 0.001) tail.push(`adelay=${Math.round(audio.offset * 1000)}:all=1`);
@@ -267,24 +296,67 @@ export async function exportMashup(
   return runExclusive(async () => {
     const ffmpeg = await getFFmpeg();
     const id = ++fileId;
-    const ext = (f: File) => f.name.split(".").pop()?.replace(/[^a-z0-9]/gi, "") || "media";
-    const vIn = `mv-${id}.${ext(video)}`, aIn = `ma-${id}.${ext(song)}`, out = `mash-${id}.mp4`;
-    const progress = ({ progress: value }: { progress: number }) => { if (Number.isFinite(value)) onProgress(Math.max(0, Math.min(1, value))); };
+    const ext = (f: File) =>
+      f.name
+        .split(".")
+        .pop()
+        ?.replace(/[^a-z0-9]/gi, "") || "media";
+    const vIn = `mv-${id}.${ext(video)}`,
+      aIn = `ma-${id}.${ext(song)}`,
+      out = `mash-${id}.mp4`;
+    const progress = ({ progress: value }: { progress: number }) => {
+      if (Number.isFinite(value)) onProgress(Math.max(0, Math.min(1, value)));
+    };
     try {
       const { fetchFile } = await import("@ffmpeg/util");
       await ffmpeg.writeFile(vIn, await fetchFile(video));
       await ffmpeg.writeFile(aIn, await fetchFile(song));
       ffmpeg.on("progress", progress);
       const { filter, duration } = mashupGraph(spec);
-      const code = await ffmpeg.exec(["-i", vIn, "-i", aIn, "-filter_complex", filter, "-map", "[vout]", "-map", "[out]", "-t", num(duration), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]);
+      const code = await ffmpeg.exec([
+        "-i",
+        vIn,
+        "-i",
+        aIn,
+        "-filter_complex",
+        filter,
+        "-map",
+        "[vout]",
+        "-map",
+        "[out]",
+        "-t",
+        num(duration),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "26",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "160k",
+        "-movflags",
+        "+faststart",
+        out,
+      ]);
       if (code !== 0) throw new Error("The mashup couldn't be made. Try other files.");
       const data = await ffmpeg.readFile(out);
       if (typeof data === "string") throw new Error("The converter returned an invalid file.");
       onProgress(1);
-      return { blob: new Blob([new Uint8Array(data).buffer], { type: "video/mp4" }), filename: `${outputBasename(video.name)}-mashup.mp4` };
+      return {
+        blob: new Blob([new Uint8Array(data).buffer], { type: "video/mp4" }),
+        filename: `${outputBasename(video.name)}-mashup.mp4`,
+      };
     } finally {
       ffmpeg.off("progress", progress);
-      await Promise.allSettled([ffmpeg.deleteFile(vIn), ffmpeg.deleteFile(aIn), ffmpeg.deleteFile(out)]);
+      await Promise.allSettled([
+        ffmpeg.deleteFile(vIn),
+        ffmpeg.deleteFile(aIn),
+        ffmpeg.deleteFile(out),
+      ]);
     }
   });
 }
@@ -301,31 +373,85 @@ export async function exportBratVideo(
     const ffmpeg = await getFFmpeg();
     const id = ++fileId;
     const { fetchFile } = await import("@ffmpeg/util");
-    const audioName = `brat-audio-${id}`, list = `brat-${id}.txt`, output = `brat-${id}.mp4`;
+    const ext =
+      audio.name
+        .split(".")
+        .pop()
+        ?.replace(/[^a-z0-9]/gi, "") || "mp3";
+    const audioName = `brat-audio-${id}.${ext}`,
+      list = `brat-${id}.txt`,
+      output = `brat-${id}.mp4`;
     const names = frames.map((_, i) => `brat-${id}-${i}.png`);
-    const progress = ({ progress: value }: { progress: number }) => { if (Number.isFinite(value)) onProgress(Math.max(0, Math.min(1, value))); };
+    const progress = ({ progress: value }: { progress: number }) => {
+      if (Number.isFinite(value)) onProgress(Math.max(0, Math.min(1, value)));
+    };
+    const logs: string[] = [];
+    const log = ({ message }: { message: string }) => {
+      logs.push(message);
+      if (logs.length > 40) logs.shift();
+    };
     try {
       await ffmpeg.writeFile(audioName, await fetchFile(audio));
       for (let i = 0; i < frames.length; i++) await ffmpeg.writeFile(names[i]!, frames[i]!.png);
       const lines = frames.map((f, i) => `file '${names[i]}'\nduration ${f.duration.toFixed(3)}`);
-      await ffmpeg.writeFile(list, new TextEncoder().encode(`${lines.join("\n")}\nfile '${names[names.length - 1]}'\n`));
+      await ffmpeg.writeFile(
+        list,
+        new TextEncoder().encode(`${lines.join("\n")}\nfile '${names[names.length - 1]}'\n`),
+      );
       ffmpeg.on("progress", progress);
+      ffmpeg.on("log", log);
       const code = await ffmpeg.exec([
-        "-f", "concat", "-safe", "0", "-i", list,
-        "-ss", num(start), "-t", num(length), "-i", audioName,
-        "-map", "0:v", "-map", "1:a",
-        "-vf", "fps=30,format=yuv420p",
-        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
-        "-c:a", "aac", "-b:a", "160k", "-t", num(length), "-movflags", "+faststart", output,
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        list,
+        "-ss",
+        num(start),
+        "-t",
+        num(length),
+        "-i",
+        audioName,
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-vf",
+        "fps=30,format=yuv420p",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-tune",
+        "stillimage",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "160k",
+        "-t",
+        num(length),
+        "-movflags",
+        "+faststart",
+        output,
       ]);
-      if (code !== 0) throw new Error("The brat video couldn't be made. Try another song.");
+      if (code !== 0) {
+        console.error("Brat video conversion failed", logs.join("\n"));
+        throw new Error("The brat video couldn't be made. Try another song.");
+      }
       const data = await ffmpeg.readFile(output);
       if (typeof data === "string") throw new Error("The converter returned an invalid file.");
       onProgress(1);
-      return { blob: new Blob([new Uint8Array(data).buffer], { type: "video/mp4" }), filename: `${outputBasename(audio.name)}-brat.mp4` };
+      return {
+        blob: new Blob([new Uint8Array(data).buffer], { type: "video/mp4" }),
+        filename: `${outputBasename(audio.name)}-brat.mp4`,
+      };
     } finally {
       ffmpeg.off("progress", progress);
-      await Promise.allSettled([audioName, list, output, ...names].map((n) => ffmpeg.deleteFile(n)));
+      ffmpeg.off("log", log);
+      await Promise.allSettled(
+        [audioName, list, output, ...names].map((n) => ffmpeg.deleteFile(n)),
+      );
     }
   });
 }

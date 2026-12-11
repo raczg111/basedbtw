@@ -1,4 +1,5 @@
 <!-- LOVABLE:BEGIN -->
+
 > [!IMPORTANT]
 > This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
 > published git history — force pushing, or rebasing/amending/squashing commits
@@ -27,6 +28,7 @@ use the editor.
   `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
+
 <!-- LOVABLE:END -->
 
 - Image/song tools are fully client-side (object URLs, Web Audio, and FFmpeg WASM); no backend needed.
@@ -39,3 +41,5 @@ use the editor.
 - Load public leaderboard rows through the server Query loader and overlay signed-in voting/ownership through a user-keyed browser query; this keeps SSR public and personal votes isolated.
 - Leaderboard search combines database typo matching with Gemini Embedding 2 at its native dimension; store published-track vectors in a service-only index and return bounded public results, never private audio.
 - Keep submitted leaderboard search in URL state and Query keys; overlay personal votes by returned track IDs so filtered results retain the same order and ownership controls.
+- Bratify stays fully client-side: decode the song once, analyse only the selected clip window, and paint preview and export frames with the same `paintBratFrame` so the MP4 matches the canvas.
+- Time brat flashes with `analyzeVocals` (vocal-band phrases plus word attacks) and keep `fallbackCues` on detected beats for instrumentals; the AI align call receives the same attack times so it snaps words to the singer.
