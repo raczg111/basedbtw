@@ -1,151 +1,149 @@
-import { GatewayError, generateChatCompletion, streamResponse } from "@lovable.dev/ai-gateway";
+import { GatewayError, transcribeAudio } from "@lovable.dev/ai-gateway";
 import { parseAiCues } from "./bratify";
 
-const cueJsonSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["cues"],
-  properties: {
-    cues: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["text", "start", "end"],
-        properties: {
-          text: { type: "string" },
-          start: { type: "number" },
-          middle: { type: "number" },
-          end: { type: "number" },
-        },
-      },
-    },
-  },
-} as const;
-
-const timingRules = (length: number) =>
-  `Return ONE cue per WORD in the exact order of the lyrics. Each cue MUST have FOUR fields:
-- "text": the single lowercase word
-- "start": exact second the vowel begins (onset), 3 decimals
-- "middle": exact second of the vowel peak/nucleus, 3 decimals
-- "end": exact second the word ends (next word's start, or clip end), 3 decimals
-
-Times in seconds from 0 to ${length.toFixed(2)}. The "middle" MUST fall between "start" and "end". Do NOT group words. Do NOT invent words. Skip any lyric line not sung in this clip. Leave instrumental gaps with NO cues. Reply with JSON only.`;
+/** Transcription models available. */
+const TRANSCRIBE_MODEL = "google/gemini-3.5-transcribe" as const;
 
 export type AiAlignInput = {
   lyrics: string;
   length: number;
   onsets: number[];
-  /** Base64 16 kHz mono WAV of the clip; when present the model hears the actual vocal. */
+  /** Base64 16 kHz mono WAV of the clip. */
   audio?: string | undefined;
 };
 
-/** Text-only fallback: model places each word on the browser's detected attack times. */
-async function guessCues(lyrics: string, length: number, onsets: number[]) {
-  const words = lyrics.toLowerCase().split(/\s+/).filter(Boolean);
-  const prompt = `You make "brat" style lyric videos: ONE lowercase word per flash, frame-accurate.
-Clip length: ${length.toFixed(2)}s. Browser detected these SUNG WORD ATTACKS (onsets) in seconds:
-${onsets.length ? onsets.map((t, i) => `${i}: ${t.toFixed(3)}`).join("\n") : "NONE"}
+/** Result of aligning lyrics to transcription. */
+export type AiAlignResult = {
+  cues: import("./bratify").BratCue[];
+  ai: boolean;
+  heard: boolean;
+};
 
-Lyrics (${words.length} words):
-${lyrics}
-
-${timingRules(length)} HARD RULE: Each word's "start" MUST match the corresponding onset above. Word 0 starts at onset 0, word 1 at onset 1, etc. If there are more words than onsets, distribute the remaining words evenly after the last onset. If fewer words, stop early. The "end" of each word = "start" of the next word (or clip end for the last). "middle" = halfway between start and end. Do NOT delay words — start exactly at the onset. Return JSON only.`;
-  const stream = await streamResponse({
-    model: "openai/gpt-6-astra",
-    input: prompt,
-    text: {
-      format: {
-        type: "json_schema",
-        name: "brat_cues",
-        strict: true,
-        schema: cueJsonSchema,
-      },
-    },
-  });
-  let text = "";
-  for await (const event of stream)
-    if (event.type === "response.output_text.delta") text += event.delta;
-  return text;
+/** Convert base64 WAV to Blob for the transcription API. */
+function base64WavToBlob(base64: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: "audio/wav" });
 }
 
-/** The real detector: the model listens to the clip and transcribes with precise timestamps. */
-async function listenCues(lyrics: string, length: number, onsets: number[], audio: string) {
-  const words = lyrics.toLowerCase().split(/\s+/).filter(Boolean);
-  const prompt = `You are a FORCED ALIGNER for karaoke. The attached 16 kHz mono WAV is the EXACT ${length.toFixed(2)}s clip that will be posted.
+/** Align user lyrics to transcribed words using longest common subsequence. */
+function alignLyricsToTranscription(
+  lyrics: string,
+  transcribedWords: { word: string; start: number; end: number }[],
+  clipLength: number,
+): import("./bratify").BratCue[] {
+  const lyricWords = lyrics.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!lyricWords.length || !transcribedWords.length) return [];
 
-YOUR TASK: Transcribe the singing with MILLSECOND PRECISION, then map each transcribed word to the user's lyrics in order.
+  // Simple greedy alignment: walk through lyrics, find best match in transcription
+  const cues: import("./bratify").BratCue[] = [];
+  let transIdx = 0;
 
-LYRICS (${words.length} words, in order):
-${lyrics}
+  for (let i = 0; i < lyricWords.length; i++) {
+    const target = lyricWords[i];
+    if (!target) continue;
+    let bestIdx = -1;
+    let bestScore = 0;
 
-=== PASS 1: TRANSCRIBE WHAT YOU HEAR ===
-Listen to the ENTIRE clip from start to finish. For EACH WORD the singer actually sings in this clip, write down:
-- The word text
-- Onset (start): the INSTANT the vowel begins
-- Nucleus (middle): the PEAK of the vowel
-- Offset (end): the INSTANT the word finishes (consonant release or next word's onset)
+    // Look ahead in transcription for the best match
+    for (let k = transIdx; k < Math.min(transIdx + 8, transcribedWords.length); k++) {
+      const rawWord = transcribedWords[k]?.word;
+      if (!rawWord) continue;
+      const tw = rawWord.toLowerCase().replace(/[^\w']/g, "");
+      if (!tw) continue;
+      // Simple similarity: exact match > prefix match > substring
+      let score = 0;
+      if (tw === target) score = 3;
+      else if (tw.startsWith(target) || target.startsWith(tw)) score = 2;
+      else if (tw.includes(target) || target.includes(tw)) score = 1;
 
-Be EXTREMELY PRECISE. Use 3 decimal places (milliseconds). Do this for the FULL clip duration — do not lose accuracy after the first few seconds.
-
-=== PASS 2: ALIGN TO USER LYRICS ===
-Walk through the user's lyrics IN ORDER. For each lyric word:
-1. Find the corresponding sung word from your transcription
-2. Assign that word's onset→middle→offset as start→middle→end
-3. If the singer SKIPS a lyric word, OMIT that cue entirely
-4. If the singer sings EXTRA words not in the lyrics, IGNORE them
-5. Each cue's "end" = next cue's "start" (or clip end for last)
-
-${timingRules(length)} CRITICAL RULES:
-- Do NOT guess — only use what you HEAR in the audio
-- Be EARLY, not late: "start" = instant vowel begins (onset)
-- MAINTAIN PRECISION THROUGHOUT THE ENTIRE CLIP — do not drift
-- If the vocal is buried/unclear at any point, return {"cues": []} rather than guessing
-- The "middle" timestamp is your ANCHOR — it proves you actually heard the vowel nucleus
-- Reply with JSON only.`;
-  const completion = await generateChatCompletion({
-    model: "google/gemini-3.7-flash",
-    messages: [
-      {
-        role: "system",
-        content:
-          "You are a forced-aligner for karaoke. Transcribe singing with millisecond onset/nucleus/offset precision, then map to provided lyrics. One word per cue with start/middle/end. JSON only.",
-      },
-      {
-        role: "user",
-        content: [
-          { type: "input_audio", input_audio: { data: audio, format: "wav" } },
-          { type: "text", text: prompt },
-        ],
-      },
-    ],
-  });
-  return completion.choices?.[0]?.message?.content ?? "";
-}
-
-export async function aiAlignLyrics({ lyrics, length, onsets, audio }: AiAlignInput) {
-  try {
-    const text = audio
-      ? await listenCues(lyrics, length, onsets, audio)
-      : await guessCues(lyrics, length, onsets);
-    const cues = parseAiCues(text, length);
-    if (cues === null) {
-      console.warn("Bratify AI returned unreadable cues");
-      return { cues: [], ai: false, heard: false };
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = k;
+      }
     }
-    if (!cues.length) {
-      console.warn("Bratify AI heard no sung words in the clip");
+
+    if (bestIdx >= 0 && bestScore > 0) {
+      const matched = transcribedWords[bestIdx];
+      if (!matched) continue;
+      cues.push({
+        text: target,
+        start: matched.start,
+        end: matched.end,
+      });
+      transIdx = bestIdx + 1;
+    } else {
+      // No match found - skip this lyric word
+      console.warn(`Bratify: could not align lyric word "${target}"`);
+    }
+  }
+
+  // Fix ends: each word ends at next word's start
+  for (let i = 0; i < cues.length; i++) {
+    const current = cues[i];
+    if (!current) continue;
+    const nextStart = i + 1 < cues.length ? cues[i + 1]?.start ?? clipLength : clipLength;
+    current.end = Math.min(nextStart, clipLength);
+  }
+
+  return cues;
+}
+
+/** Main AI alignment: transcribe with proper ASR, then align lyrics. */
+export async function aiAlignLyrics({ lyrics, length, onsets, audio }: AiAlignInput): Promise<AiAlignResult> {
+  if (!audio) {
+    return { cues: [], ai: false, heard: false };
+  }
+
+  try {
+    const blob = base64WavToBlob(audio);
+
+    // Call proper transcription API with word timestamps
+    const response = await transcribeAudio({
+      model: TRANSCRIBE_MODEL,
+      file: blob,
+      language: "en",
+      // The gateway SDK forces JSON output and handles timestamp_granularities
+    });
+
+    const data = response as any;
+    // Response structure: { text: string, words?: { word: string, startOffset: string, endOffset: string }[] }
+    const words = data?.words ?? [];
+    if (!words.length) {
+      console.warn("Bratify ASR returned no words");
       return { cues: [], ai: false, heard: true };
     }
-    // Verify middle timestamps are valid (start < middle < end)
-    const validCues = cues.filter((c) => c.start < (c as any).middle && (c as any).middle < c.end);
-    if (validCues.length !== cues.length) {
-      console.warn(`Bratify AI: ${cues.length - validCues.length} cues had invalid middle timestamps, dropping`);
+
+    // Convert to our format
+    const transcribedWords = words
+      .map((w: any) => ({
+        word: w.word ?? "",
+        start: parseFloat(w.startOffset ?? "0"),
+        end: parseFloat(w.endOffset ?? "0"),
+      }))
+      .filter((w: any) => w.word && w.end > w.start);
+
+    if (!transcribedWords.length) {
+      console.warn("Bratify ASR returned no valid words");
+      return { cues: [], ai: false, heard: true };
     }
-    return { cues: validCues, ai: true, heard: true };
+
+    // Align user lyrics to transcribed words
+    const cues = alignLyricsToTranscription(lyrics, transcribedWords, length);
+
+    if (!cues.length) {
+      console.warn("Bratify: no lyrics could be aligned to transcription");
+      return { cues: [], ai: false, heard: true };
+    }
+
+    return { cues, ai: true, heard: true };
   } catch (error) {
-    if (error instanceof GatewayError) console.warn("Bratify AI failed", error.code, error.ids);
-    else console.warn("Bratify AI returned invalid output");
+    if (error instanceof GatewayError) {
+      console.warn("Bratify ASR failed", error.code, error.ids);
+    } else {
+      console.warn("Bratify ASR error", error);
+    }
     return { cues: [], ai: false, heard: false };
   }
 }
