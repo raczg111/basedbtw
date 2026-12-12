@@ -2,8 +2,10 @@ export const BRAT_MAX_SECONDS = 30;
 export const BRAT_LENGTHS = [15, 30] as const;
 export type BratLength = (typeof BRAT_LENGTHS)[number];
 
-export type BratCue = { text: string; start: number; end: number };
-export type BratSegment = { text: string; duration: number };
+/** `mid` is the loudest part of the word (the vowel), between `start` and `end`. */
+export type BratCue = { text: string; start: number; end: number; mid?: number };
+/** `pop` (0..1) is how hard the word is hitting in this frame: 1 on the attack, a lighter accent on the middle. */
+export type BratSegment = { text: string; duration: number; pop?: number };
 
 export const clipLength = (duration: number) => Math.min(BRAT_MAX_SECONDS, Math.max(0, duration));
 export const clipStartMax = (duration: number, length: number) => Math.max(0, duration - length);
@@ -61,6 +63,7 @@ export function normalizeCues(cues: BratCue[], length: number): BratCue[] {
       text: c.text.toLowerCase().trim(),
       start: Math.max(0, Math.min(length, c.start)),
       end: Math.max(0, Math.min(length, c.end)),
+      ...(typeof c.mid === "number" ? { mid: Math.max(0, Math.min(length, c.mid)) } : {}),
     }))
     .filter((c) => c.text && c.end > c.start)
     .sort((a, b) => a.start - b.start);
@@ -69,6 +72,7 @@ export function normalizeCues(cues: BratCue[], length: number): BratCue[] {
       b = sorted[i + 1];
     if (a && b) a.end = Math.min(a.end, b.start);
   }
+  for (const c of sorted) if (c.mid !== undefined) c.mid = Math.max(c.start, Math.min(c.end, c.mid));
   return sorted.filter((c) => c.end - c.start >= 0.05);
 }
 
@@ -495,14 +499,68 @@ export function cuesToSegments(cues: BratCue[], length: number): BratSegment[] {
   return out;
 }
 
+const ATTACK = 0.08; // how long the hit at the start of a word lasts
+const ACCENT = 0.1; // how long the lighter accent on the middle of a long word lasts
+
+/** How hard a word hits at `age` seconds after it started: a sharp attack that dies away, and a softer pulse on the middle. */
+export function popAt(cue: Pick<BratCue, "start" | "end" | "mid">, time: number) {
+  const age = time - cue.start;
+  if (age < 0 || time >= cue.end) return 0;
+  const attack = Math.max(0, 1 - age / ATTACK);
+  const long = cue.end - cue.start >= 0.5 && cue.mid !== undefined;
+  const accent = long && cue.mid !== undefined && Math.abs(time - cue.mid) <= ACCENT / 2 ? 0.55 : 0;
+  return Math.max(attack, accent);
+}
+
+/**
+ * Like `cuesToSegments`, but each word is cut into its start (the hit), its middle (an accent on long
+ * words) and its end (settled), so the video shows the same pulse as the preview.
+ */
+export function cuesToPopSegments(cues: BratCue[], length: number): BratSegment[] {
+  const out: BratSegment[] = [];
+  const push = (text: string, duration: number, pop: number) => {
+    if (duration < 0.012) return;
+    const last = out[out.length - 1];
+    if (last && last.text === text && (last.pop ?? 0) === pop) last.duration += duration;
+    else out.push({ text, duration, pop });
+  };
+  let t = 0;
+  for (const c of normalizeCues(cues, length)) {
+    if (c.start > t + 0.01) push("", c.start - t, 0);
+    const dur = c.end - c.start;
+    const attack = Math.min(ATTACK, dur * 0.4);
+    push(c.text, attack, 1);
+    if (dur >= 0.5 && c.mid !== undefined && c.mid - ACCENT / 2 > c.start + attack && c.mid + ACCENT / 2 < c.end) {
+      push(c.text, c.mid - ACCENT / 2 - (c.start + attack), 0);
+      push(c.text, ACCENT, 0.55);
+      push(c.text, c.end - (c.mid + ACCENT / 2), 0);
+    } else {
+      push(c.text, dur - attack, 0);
+    }
+    t = c.end;
+  }
+  if (length > t + 0.01) push("", length - t, 0);
+  return out;
+}
+
 export function cueAt(cues: BratCue[], time: number) {
   return cues.find((c) => time >= c.start && time < c.end)?.text ?? "";
+}
+
+/** The word being sung at `time`, with its start, middle and end. */
+export function cueObjectAt(cues: BratCue[], time: number) {
+  return cues.find((c) => time >= c.start && time < c.end);
 }
 
 /** Nudge every cue by the same amount (seconds); normalizeCues clamps the result when drawing or exporting. */
 export function shiftCues(cues: BratCue[], seconds: number): BratCue[] {
   if (!seconds) return cues;
-  return cues.map((c) => ({ ...c, start: c.start + seconds, end: c.end + seconds }));
+  return cues.map((c) => ({
+    ...c,
+    start: c.start + seconds,
+    end: c.end + seconds,
+    ...(typeof c.mid === "number" ? { mid: c.mid + seconds } : {}),
+  }));
 }
 
 export const BRAT_ASPECTS = {
@@ -604,6 +662,8 @@ export type BratFrame = {
   /** Album-cover softness. 0 keeps the text sharp. */
   blur?: number;
   maxLines?: number;
+  /** 0..1 hit strength; scales the text up to 4.5% so words land with the beat. */
+  pop?: number;
 };
 
 type LetterSpacingContext = CanvasRenderingContext2D & { letterSpacing?: string };
@@ -632,6 +692,13 @@ export function paintBratFrame(ctx: CanvasRenderingContext2D, frame: BratFrame) 
         spacing.letterSpacing = "-0.03em";
       } catch {
         /* older browsers */
+      }
+      const pop = Math.max(0, Math.min(1, frame.pop ?? 0));
+      if (pop > 0 && typeof ctx.translate === "function" && typeof ctx.scale === "function") {
+        const scale = 1 + 0.045 * pop;
+        ctx.translate(width / 2, height / 2);
+        ctx.scale(scale, scale);
+        ctx.translate(-width / 2, -height / 2);
       }
       ctx.fillStyle = frame.textColor ?? contrastText(background);
       ctx.textAlign = "center";

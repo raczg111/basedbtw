@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, Pause, Play, Sparkles } from "lucide-react";
+import { Download, FileText, Pause, Play, Sparkles, X } from "lucide-react";
 import { DropZone } from "./DropZone";
 import { Slider } from "./ImageStretcher";
 import { deliverFile } from "./download";
@@ -7,6 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { exportBratVideo, type ExportedFile } from "@/lib/media-export";
 import { alignBratLyrics } from "@/lib/bratify.functions";
+import {
+  alignWords,
+  extractVocalFeatures,
+  lineStartFlags,
+  sungLyricWords,
+  type VocalFeatures,
+} from "@/lib/bratify-align";
+import { agreesWithLrc, looksLikeLrc, lrcLyrics, lrcPriorFromAudio, lrcWindow, parseLrc, type Lrc } from "@/lib/lrc";
 import {
   BRAT_AI_RATE,
   BRAT_ASPECTS,
@@ -18,8 +26,9 @@ import {
   clipMono,
   clipStartMax,
   contrastText,
-  cueAt,
-  cuesToSegments,
+  cueObjectAt,
+  cuesToPopSegments,
+  popAt,
   detectBeats,
   fallbackCues,
   normalizeCues,
@@ -80,6 +89,12 @@ export function Bratify() {
   const [source, setSource] = useState<File | null>(null);
   const [url, setUrl] = useState("");
   const [lyrics, setLyrics] = useState("");
+  const [lrc, setLrc] = useState<Lrc | null>(null);
+  const [lrcNote, setLrcNote] = useState("");
+  const [features, setFeatures] = useState<VocalFeatures | null>(null);
+  const [deepBusy, setDeepBusy] = useState(false);
+  const lrcRef = useRef<{ cues: BratCue[]; lineStarts: boolean[] } | null>(null);
+  const lrcInput = useRef<HTMLInputElement>(null);
   const [decoded, setDecoded] = useState<AudioBuffer | null>(null);
   const [duration, setDuration] = useState(0);
   const [start, setStart] = useState(0);
@@ -123,18 +138,57 @@ export function Bratify() {
       clipWindow ? analyzeVocals(clipWindow.samples, clipWindow.rate) : { phrases: [], onsets: [] },
     [clipWindow],
   );
+  /** The deep listen: separates drums from voice and finds every sung attack, so timing never rests on a guess. */
+  useEffect(() => {
+    setFeatures(null);
+    if (!clipWindow) return;
+    let alive = true;
+    setDeepBusy(true);
+    const timer = setTimeout(() => {
+      const found = extractVocalFeatures(clipWindow.samples, clipWindow.rate);
+      if (!alive) return;
+      setFeatures(found);
+      setDeepBusy(false);
+    }, 30);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      setDeepBusy(false);
+    };
+  }, [clipWindow]);
+
+  /** With an LRC the clip only uses the lines sung inside it, so a whole song's lyrics can stay pasted. */
+  const lrcClip = useMemo(() => (lrc ? lrcWindow(lrc, start, clip) : null), [lrc, start, clip]);
+  const clipLyrics = lrcClip ? lrcClip.lyrics : lyrics;
+
   const [cues, setCues] = useState<BratCue[]>([]);
   const sung = sync === "vocals" && clipVocals.phrases.length > 0;
-  const aiKeyValue = `${source?.name ?? ""}|${source?.size ?? 0}|${start.toFixed(2)}|${clip.toFixed(2)}|${lyrics}`;
+  const aiKeyValue = `${source?.name ?? ""}|${source?.size ?? 0}|${start.toFixed(2)}|${clip.toFixed(2)}|${clipLyrics}`;
   useEffect(() => {
     if (aiKey.current !== aiKeyValue) {
       aiKey.current = "";
       aiCues.current = [];
     }
-    setCues(sung ? vocalCues(lyrics, clipVocals, clip) : fallbackCues(lyrics, clipBeats, clip));
+    lrcRef.current = null;
+    let note = "";
+    if (sync === "vocals" && features && features.frames && clipLyrics.trim()) {
+      if (lrcClip?.cues.length) {
+        const prior = lrcPriorFromAudio(lrcClip, features, clip);
+        const result = alignWords(clipLyrics, features, clip, prior.cues, "lrc", prior.lineStarts);
+        lrcRef.current = { cues: result.cues, lineStarts: prior.lineStarts };
+        setCues(result.cues);
+        note = `LRC timed ${result.cues.length} words from the file${
+          Math.abs(prior.bias) >= 0.1 ? ` — fixed a ${Math.abs(prior.bias).toFixed(1)}s offset in it` : ""
+        }.`;
+      } else {
+        setCues(alignWords(clipLyrics, features, clip).cues);
+      }
+    } else {
+      setCues(sung ? vocalCues(clipLyrics, clipVocals, clip) : fallbackCues(clipLyrics, clipBeats, clip));
+    }
     setAiUsed(false);
-    setAiNote("");
-  }, [lyrics, clipBeats, clipVocals, clip, sung, aiKeyValue]);
+    setAiNote(note);
+  }, [clipLyrics, lrcClip, features, sync, clipBeats, clipVocals, clip, sung, aiKeyValue]);
 
   /** Put a previous AI result back when the user flicks between the singer and the beat grid. */
   useEffect(() => {
@@ -145,8 +199,12 @@ export function Bratify() {
   }, [sync, aiKeyValue]);
 
   const timed = useMemo(() => shiftCues(cues, nudge), [cues, nudge]);
-  const segments = useMemo(() => cuesToSegments(timed, clip), [timed, clip]);
-  const activeText = cueAt(timed, Math.max(0, Math.min(clip, time - start)));
+  const segments = useMemo(() => cuesToPopSegments(timed, clip), [timed, clip]);
+  const relative = Math.max(0, Math.min(clip, time - start));
+  const activeCue = cueObjectAt(timed, relative);
+  const activeText = activeCue?.text ?? "";
+  // Eighths keep the preview repainting only while a word is actually hitting.
+  const pop = activeCue ? Math.round(popAt(activeCue, relative) * 8) / 8 : 0;
 
   useEffect(() => {
     if (start <= maxStart) return;
@@ -172,15 +230,16 @@ export function Bratify() {
       width: canvas.width,
       height: canvas.height,
       blur,
+      pop,
     });
-  }, [activeText, background, blur, size]);
+  }, [activeText, pop, background, blur, size]);
 
   useEffect(() => {
     exportVersion.current += 1;
     setReady(null);
     setProgress(0);
     setError("");
-  }, [source, lyrics, start, clip, aspect, background, blur, nudge, cues]);
+  }, [source, lyrics, lrc, start, clip, aspect, background, blur, nudge, cues]);
 
   useEffect(
     () => () => {
@@ -293,7 +352,7 @@ export function Bratify() {
 
   const detect = useCallback(
     async (mode: "auto" | "manual") => {
-      if (!source || !lyrics.trim()) return;
+      if (!source || !clipLyrics.trim()) return;
       const key = aiKeyValue;
       if (mode === "auto" && aiAttempt.current === key) return;
       aiAttempt.current = key;
@@ -303,28 +362,55 @@ export function Bratify() {
       try {
         const result = await alignBratLyrics({
           data: {
-            lyrics: lyrics.slice(0, 4000),
+            lyrics: clipLyrics.slice(0, 4000),
             length: clip,
             onsets: (sung ? clipVocals.onsets : clipBeats).slice(0, 400),
             audio: clipAudio() || undefined,
           },
         });
         if (aiTicket.current !== ticket) return;
-        if (result.ai && result.cues.length) {
+        const heard = result.words ?? [];
+        if (result.ai && (result.cues.length > 0 || heard.length > 0)) {
           aiKey.current = key;
-          // Snap AI word timings to the precise vocal-band onsets we detected locally
-          const refined = refineCuesWithOnsets(
-            result.cues,
-            clipVocals.onsets,
-            clip,
-            0.12,
-          );
-          aiCues.current = normalizeCues(refined, clip);
-          setCues(aiCues.current);
+          // A transcript-only answer has no clock. Keep only the words it heard, mapped back onto
+          // the user's lyrics, and let the audio decide when each one lands. When a model clock
+          // does exist it is used as a prior and corrected, never trusted outright.
+          const timed = result.timed !== false && result.cues.length > 0;
+          const clean = sungLyricWords(clipLyrics, heard);
+          const texts = clean.length ? clean : heard;
+          const prior: BratCue[] = timed ? result.cues : texts.map((text) => ({ text, start: 0, end: 0 }));
+          const flags = lineStartFlags(clipLyrics, prior.map((cue) => cue.text));
+          const deep = features?.frames ? alignWords(clipLyrics, features, clip, prior, "ai", flags, timed) : null;
+          const reference = lrcRef.current;
+          const disagrees =
+            deep && reference ? !agreesWithLrc(deep.cues, reference.cues, reference.lineStarts) : false;
+          if (disagrees) {
+            setAiUsed(false);
+            setAiNote("The AI's timing disagreed with your LRC, so the LRC timing stays.");
+            return;
+          }
+          const next = deep?.cues.length
+            ? deep.cues
+            : timed
+              ? normalizeCues(refineCuesWithOnsets(result.cues, clipVocals.onsets, clip, 0.12), clip)
+              : [];
+          if (!next.length) {
+            setAiUsed(false);
+            setAiNote(
+              features?.frames
+                ? "AI heard the singer, but no word could be placed on an attack — try “Re-time”."
+                : "Still listening to the audio — try “Re-time” in a moment.",
+            );
+            return;
+          }
+          aiCues.current = next;
+          setCues(next);
           setAiUsed(true);
-          setAiNote(
-            `AI heard the singer and timed ${aiCues.current.length} lyric flashes — snapped to vocal onsets.`,
-          );
+          const corrected =
+            deep && Math.abs(deep.drift) >= 0.2
+              ? ` Its clock was ${Math.abs(deep.drift).toFixed(1)}s out, so it was corrected.`
+              : "";
+          setAiNote(`AI heard the singer. Every word was pulled onto a real vocal attack.${corrected}`);
         } else if (result.heard) {
           setAiUsed(false);
           setAiNote(
@@ -350,18 +436,70 @@ export function Bratify() {
         if (aiTicket.current === ticket) setAligning(false);
       }
     },
-    [aiKeyValue, source, lyrics, clip, sung, clipVocals, clipBeats, clipAudio],
+    [aiKeyValue, source, clipLyrics, features, clip, sung, clipVocals, clipBeats, clipAudio],
   );
+
+  /** Takes an LRC (from a file or pasted): its lines become the lyrics and its timestamps become anchors. */
+  const importLrc = useCallback(
+    (text: string) => {
+      const parsed = parseLrc(text);
+      if (!parsed) {
+        setLrcNote("That doesn't look like an LRC file — it needs at least two lines like [00:12.50]lyrics.");
+        return;
+      }
+      setLrc(parsed);
+      setLyrics(lrcLyrics(parsed));
+      setLrcNote("");
+      // Jump to the first lyric when none are inside the current clip.
+      const first = parsed.lines[0]?.time ?? 0;
+      const inside = parsed.lines.some((line) => line.end > start && line.time < start + clip);
+      if (!inside && duration > 0) {
+        const value = Math.max(0, Math.min(Math.floor(maxStart), Math.floor(Math.max(0, first - 0.5))));
+        setStart(value);
+        if (audio.current && !playing) seek(value);
+      }
+      aiAttempt.current = "";
+    },
+    [start, clip, duration, maxStart, playing, seek],
+  );
+
+  const chooseLrcFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      importLrc(
+        typeof file.text === "function"
+          ? await file.text()
+          : await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result ?? ""));
+              reader.onerror = () => reject(reader.error);
+              reader.readAsText(file);
+            }),
+      );
+    } catch {
+      setLrcNote("That file couldn't be read.");
+    }
+  };
+
+  const editLyrics = (value: string) => {
+    if (looksLikeLrc(value)) {
+      importLrc(value);
+      return;
+    }
+    if (lrc) setLrcNote("You edited the lyrics, so the LRC timestamps are off — words are timed from the audio instead.");
+    setLrc(null);
+    setLyrics(value);
+  };
 
   const align = () => detect("manual");
 
   /** Listen to the singer automatically once the clip is decoded, and again after a re-clip. */
   useEffect(() => {
-    if (sync !== "vocals" || !source || !lyrics.trim() || !decoded) return;
+    if (sync !== "vocals" || !source || !clipLyrics.trim() || !decoded || !features) return;
     if (aiAttempt.current === aiKeyValue) return;
     const timer = setTimeout(() => void detect("auto"), 800);
     return () => clearTimeout(timer);
-  }, [sync, source, lyrics, decoded, aiKeyValue, detect]);
+  }, [sync, source, clipLyrics, decoded, features, aiKeyValue, detect]);
 
   const save = async () => {
     if (!source || !lyrics.trim() || !segments.length) return;
@@ -381,7 +519,7 @@ export function Bratify() {
       for (let i = 0; i < segments.length; i++) {
         const segment = segments[i];
         if (!segment) continue;
-        paintBratFrame(ctx, { text: segment.text, background, width, height, blur });
+        paintBratFrame(ctx, { text: segment.text, background, width, height, blur, pop: segment.pop ?? 0 });
         const png = await new Promise<Blob>((resolve, reject) => {
           canvas.toBlob(
             (blob) =>
@@ -452,6 +590,21 @@ export function Bratify() {
       >
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="mr-auto font-bold">Lyrics</h2>
+          <input
+            ref={lrcInput}
+            type="file"
+            accept=".lrc,.txt,text/plain"
+            className="sr-only"
+            aria-label="Import LRC file"
+            onChange={(event) => {
+              void chooseLrcFile(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+          <Button variant="outline" onClick={() => lrcInput.current?.click()}>
+            <FileText />
+            Import LRC
+          </Button>
           <Button
             variant="outline"
             onClick={() => void align()}
@@ -463,17 +616,48 @@ export function Bratify() {
         </div>
         <Textarea
           value={lyrics}
-          onChange={(event) => setLyrics(event.target.value)}
+          onChange={(event) => editLyrics(event.target.value)}
           placeholder={
             "Paste the lyrics here — one short line per bar works best.\n\ni'm your favorite\ni'm your favorite"
           }
           rows={6}
           aria-label="Lyrics"
         />
+        {lrc && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm">
+            <FileText className="size-4 text-primary" aria-hidden="true" />
+            <span className="font-medium">
+              LRC loaded{lrc.title ? ` — ${lrc.title}` : ""} · {lrc.lines.length} lines
+            </span>
+            <span className="text-muted-foreground">
+              {lrcClip && lrcClip.cues.length
+                ? `using lines ${lrcClip.from + 1}–${lrcClip.to} for this clip`
+                : "no lines fall inside this clip — move Start at"}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ml-auto"
+              onClick={() => {
+                setLrc(null);
+                setLrcNote("");
+              }}
+            >
+              <X />
+              Clear LRC
+            </Button>
+          </div>
+        )}
+        {lrcNote && (
+          <p className="text-xs text-muted-foreground" role="status">
+            {lrcNote}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span>{beatLabel}</span>
           <span aria-hidden="true">·</span>
           <span>{timed.length} lyric flashes</span>
+          {deepBusy && <span className="font-medium text-primary">Analysing the vocals…</span>}
           {aiUsed && <span className="font-medium text-primary">AI timed</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Sync to">

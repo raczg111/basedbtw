@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { deliverFile, downloadBlob } from "./download";
 import { DropZone } from "./DropZone";
 import { exportVideo, type ExportedFile } from "@/lib/media-export";
@@ -108,10 +108,11 @@ export function ImageStretcher() {
 }
 
 export function Slider({ label, value, set, min = 10, max = 300, unit = "%", step = 1 }: { label: string; value: number; set: (n: number) => void; min?: number; max?: number; unit?: string; step?: number }) {
+  const fill = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
   return (
-    <label className="block rounded-lg border border-border bg-card p-3">
+    <label className="block rounded-lg border border-border bg-card p-3" style={{ "--p": `${fill}%` } as CSSProperties}>
       <div className="mb-2 flex justify-between text-sm"><span className="font-medium">{label}</span><span className="font-mono text-primary">{value}{unit}</span></div>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => set(Number(e.target.value))} className="w-full accent-primary" aria-label={label} />
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => set(Number(e.target.value))} className="range-modern w-full accent-primary" aria-label={label} />
     </label>
   );
 }

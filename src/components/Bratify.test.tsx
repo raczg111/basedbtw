@@ -136,7 +136,7 @@ describe("Bratify", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "AI align" }));
     await waitFor(() =>
-      expect(screen.getByText(/AI heard the singer and timed 2 lyric flashes/)).toBeInTheDocument(),
+      expect(screen.getByText(/AI heard the singer/)).toBeInTheDocument(),
     );
     expect(alignBratLyrics).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ lyrics: "one two" }) }),
@@ -186,5 +186,47 @@ describe("Bratify", () => {
     await waitFor(() =>
       expect(screen.getByText(/found no sung words in this clip/)).toBeInTheDocument(),
     );
+  });
+
+  it("imports an LRC pasted into the lyrics box and only uses the lines inside the clip", async () => {
+    alignBratLyrics.mockResolvedValue({ ai: false, cues: [] });
+    const { container } = render(<Bratify />);
+    uploadSong(container);
+    await waitFor(() => expect(screen.getByText(/word hits|No vocals found/)).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("textbox", { name: "Lyrics" }), {
+      target: { value: "[ti:Test]\n[00:02.00]one two\n[00:05.00]three four\n[01:30.00]far away" },
+    });
+    await waitFor(() => expect(screen.getByText(/LRC loaded — Test · 3 lines/)).toBeInTheDocument());
+    expect(screen.getByText(/using lines 1–2 for this clip/)).toBeInTheDocument();
+    // The box shows the plain lyrics, without the timestamps.
+    expect(screen.getByRole("textbox", { name: "Lyrics" })).toHaveValue("one two\nthree four\nfar away");
+    await waitFor(() =>
+      expect(alignBratLyrics).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ lyrics: "one two\nthree four" }) }),
+      ),
+      { timeout: 4000 },
+    );
+  });
+
+  it("drops the LRC timestamps when the lyrics are edited or the LRC is cleared", async () => {
+    alignBratLyrics.mockResolvedValue({ ai: false, cues: [] });
+    const { container } = render(<Bratify />);
+    uploadSong(container);
+    await waitFor(() => expect(screen.getByText(/word hits|No vocals found/)).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("textbox", { name: "Lyrics" }), {
+      target: { value: "[00:02.00]one two\n[00:05.00]three four" },
+    });
+    await waitFor(() => expect(screen.getByText(/LRC loaded/)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Clear LRC" }));
+    expect(screen.queryByText(/LRC loaded/)).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Lyrics" })).toHaveValue("one two\nthree four");
+  });
+
+  it("explains when a pasted timestamp file has nothing to time", async () => {
+    render(<Bratify />);
+    const file = new File(["not lrc"], "x.lrc", { type: "text/plain" });
+    const input = screen.getByLabelText("Import LRC file") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByText(/doesn't look like an LRC file/)).toBeInTheDocument(), { timeout: 3000 });
   });
 });

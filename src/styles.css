@@ -158,7 +158,7 @@
 html { scroll-behavior: smooth; scroll-padding-top: 100px; }
 .app-frame { position: relative; min-height: 100vh; overflow: clip; }
 .app-header { backdrop-filter: blur(16px); }
-.studio-content { animation: studio-enter 700ms cubic-bezier(.2,.8,.2,1) both; }
+.studio-content { animation: studio-enter 700ms cubic-bezier(.2,.8,.2,1) backwards; }
 .studio-content > div { transition: opacity 350ms ease; }
 .studio-content .rounded-xl { border-radius: 8px; }
 .studio-button, button:not(.sticker) { transition: transform 350ms cubic-bezier(.2,.8,.2,1), background-color 250ms ease, color 250ms ease, box-shadow 350ms ease; }
@@ -212,17 +212,17 @@ html { scroll-behavior: smooth; }
 .cursor-glow { position: fixed; left: 0; top: 0; z-index: 1; width: 520px; height: 520px; margin: -260px 0 0 -260px; border-radius: 50%; pointer-events: none;
   transform: translate3d(var(--gx, 50vw), var(--gy, 30vh), 0);
   background: radial-gradient(closest-side, color-mix(in oklch, var(--primary) 13%, transparent), transparent); will-change: transform; }
-.app-header { animation: header-drop 800ms var(--ease-out) both; }
+.app-header { animation: header-drop 800ms var(--ease-out) backwards; }
 .app-header a.text-2xl { display: inline-block; background: linear-gradient(90deg, var(--foreground), var(--primary), var(--accent), var(--foreground)); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 9s linear infinite; }
 .app-header a.text-2xl span { color: var(--primary); -webkit-text-fill-color: var(--primary); }
-h1.text-4xl { animation: title-in 1000ms var(--ease-out) both; }
-.tab-panel:not([hidden]) { animation: tab-in 640ms var(--ease-out) both; }
+h1.text-4xl { animation: title-in 1000ms var(--ease-out) backwards; }
+.tab-panel:not([hidden]) { animation: tab-in 640ms var(--ease-out) backwards; }
 .tab-nav { overflow: hidden; }
 .tab-pill { position: absolute; top: 4px; bottom: 4px; left: 0; border-radius: 6px; background: var(--primary); box-shadow: 0 6px 22px color-mix(in oklch, var(--primary) 35%, transparent); transition: transform 560ms var(--ease-spring), width 560ms var(--ease-spring), opacity 300ms ease; }
 .tab-button, .tab-button:hover { background: transparent !important; transition: color 300ms ease, transform 400ms var(--ease-spring); }
 .tab-button[aria-pressed="true"] { color: var(--primary-foreground); }
-.anim-rise { animation: rise 850ms var(--ease-out) both; }
-.anim-pop { animation: pop 700ms var(--ease-spring) both; }
+.anim-rise { animation: rise 850ms var(--ease-out) backwards; }
+.anim-pop { animation: pop 700ms var(--ease-spring) backwards; }
 button:not(:disabled):not(.sticker):hover, a.studio-button:hover { transform: translateY(-2px) scale(1.02); }
 button:not(:disabled):not(.sticker):active, a.studio-button:active { transform: translateY(0) scale(.96); transition-duration: 120ms; }
 button, a.studio-button { transition: transform 500ms var(--ease-spring), box-shadow 400ms var(--ease-out), background-color 300ms ease, color 300ms ease, border-color 300ms ease; }
@@ -254,7 +254,7 @@ progress { border-radius: 999px; overflow: hidden; animation: progress-glow 1.8s
 .lane-empty { position: sticky; left: 12px; display: inline-flex; align-items: center; gap: 8px; height: 100%; padding-left: 12px; font-size: 13px; color: var(--muted-foreground); }
 .timeline-clip { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; overflow: hidden; border-radius: 7px; cursor: grab; touch-action: none;
   border: 1px solid color-mix(in oklch, var(--primary) 60%, transparent); background: color-mix(in oklch, var(--primary) 22%, var(--card));
-  transform-origin: left center; animation: clip-in 600ms var(--ease-out) both; transition: box-shadow 400ms var(--ease-out), border-color 300ms ease, filter 300ms ease; }
+  transform-origin: left center; animation: clip-in 600ms var(--ease-out) backwards; transition: box-shadow 400ms var(--ease-out), border-color 300ms ease, filter 300ms ease; }
 .timeline-clip:hover { box-shadow: 0 8px 26px color-mix(in oklch, var(--primary) 30%, transparent); filter: brightness(1.12); }
 .timeline-clip:active { cursor: grabbing; }
 .clip-audio { background: color-mix(in oklch, var(--accent) 24%, var(--card)); border-color: color-mix(in oklch, var(--accent) 65%, transparent); }
@@ -277,15 +277,15 @@ progress { border-radius: 999px; overflow: hidden; animation: progress-glow 1.8s
 .sticker-looping .sticker-art { animation: sticker-wiggle 1100ms cubic-bezier(.45, .05, .55, .95) infinite; }
 .sticker-looping img { filter: drop-shadow(0 12px 14px color-mix(in oklch, var(--primary) 40%, transparent)) brightness(1.08); }
 .sticker-pop .sticker-art { animation: sticker-burst 1100ms var(--ease-out); }
-.track-row { animation: rise 750ms var(--ease-out) both; transition: background-color 400ms ease, transform 500ms var(--ease-spring); }
+.track-row { animation: rise 750ms var(--ease-out) backwards; transition: background-color 400ms ease, transform 500ms var(--ease-spring); }
 .track-row:hover { background: color-mix(in oklch, var(--primary) 6%, transparent); transform: translateX(5px); }
 .track-row:nth-child(1) { animation-delay: 0ms; } .track-row:nth-child(2) { animation-delay: 70ms; } .track-row:nth-child(3) { animation-delay: 140ms; } .track-row:nth-child(4) { animation-delay: 210ms; } .track-row:nth-child(5) { animation-delay: 280ms; } .track-row:nth-child(n+6) { animation-delay: 350ms; }
 .track-row:nth-child(1) > span:first-child { color: var(--accent); animation: rank-glow 2.4s ease-in-out infinite; }
-.playlist-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); pointer-events: none; animation: dock-up 800ms var(--ease-spring) both; }
+.playlist-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); pointer-events: none; animation: dock-up 800ms var(--ease-spring) backwards; }
 .playlist-dock > * { pointer-events: auto; width: min(100%, 720px); }
 .playlist-bar, .playlist-panel { display: flex; border: 1px solid var(--border); border-radius: 14px; background: color-mix(in oklch, var(--card) 92%, transparent); backdrop-filter: blur(16px); box-shadow: 0 -8px 30px color-mix(in oklch, var(--background) 60%, transparent); }
 .playlist-bar { align-items: center; gap: 4px; padding: 8px 10px; }
-.playlist-panel { flex-direction: column; padding: 12px; animation: panel-in 560ms var(--ease-spring) both; }
+.playlist-panel { flex-direction: column; padding: 12px; animation: panel-in 560ms var(--ease-spring) backwards; }
 .playlist-panel li { transition: background-color 300ms ease, transform 400ms var(--ease-spring); }
 .playlist-panel li:hover { transform: translateX(4px); }
 body:has(.playlist-dock) .app-frame { padding-bottom: 96px; }
@@ -324,6 +324,56 @@ body:has(.playlist-dock) .app-frame { padding-bottom: 96px; }
 .anim-rise { animation-duration: 900ms; }
 .studio-content .rounded-xl { transition-duration: 500ms; }
 button:not(:disabled):not(.sticker):hover { box-shadow: 0 8px 26px color-mix(in oklch, var(--primary) 20%, transparent); }
+
+/* ===== Polish layer: same look, nicer feel ===== */
+::selection { background: color-mix(in oklch, var(--primary) 35%, transparent); }
+* { scrollbar-width: thin; scrollbar-color: color-mix(in oklch, var(--foreground) 22%, transparent) transparent; }
+html { -webkit-tap-highlight-color: transparent; text-rendering: optimizeLegibility; }
+button, [role="button"], label, input[type="range"], a { touch-action: manipulation; }
+.font-mono { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; transition: outline-offset 200ms var(--ease-out); }
+input[type="range"]:focus-visible { outline-offset: 6px; border-radius: 99px; }
+
+.app-header { background: color-mix(in oklch, var(--background) 68%, transparent) !important; backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5); border-bottom-color: color-mix(in oklch, var(--foreground) 8%, transparent) !important; box-shadow: 0 8px 30px color-mix(in oklch, var(--background) 60%, transparent); }
+h1.text-4xl { letter-spacing: -.025em; background: linear-gradient(180deg, var(--foreground) 30%, color-mix(in oklch, var(--foreground) 55%, transparent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.tab-nav { background: color-mix(in oklch, var(--card) 70%, transparent) !important; backdrop-filter: blur(14px); border-color: color-mix(in oklch, var(--foreground) 10%, transparent) !important; }
+
+/* Glass cards with a soft top highlight */
+.studio-content .rounded-xl { background-color: color-mix(in oklch, var(--card) 72%, transparent); backdrop-filter: blur(14px) saturate(1.25); -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  border-color: color-mix(in oklch, var(--foreground) 10%, transparent); box-shadow: inset 0 1px 0 color-mix(in oklch, var(--foreground) 7%, transparent), 0 10px 30px color-mix(in oklch, var(--background) 45%, transparent); }
+/* Sliders sit inside cards without a second heavy border */
+.studio-content .rounded-xl label.block { border-color: transparent; background: color-mix(in oklch, var(--foreground) 3.5%, transparent); }
+.studio-content .rounded-xl label.block:hover { border-color: color-mix(in oklch, var(--primary) 40%, transparent); background: color-mix(in oklch, var(--primary) 6%, transparent); }
+
+/* Modern range sliders: filled track, round thumb with a glow */
+.range-modern, input[type="range"] { -webkit-appearance: none; appearance: none; height: 22px; background: transparent; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 99px; background: linear-gradient(90deg, var(--primary) var(--p, 0%), color-mix(in oklch, var(--foreground) 14%, transparent) var(--p, 0%)); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; border: 3px solid var(--primary); background: var(--foreground); box-shadow: 0 2px 12px color-mix(in oklch, var(--primary) 55%, transparent); }
+input[type="range"]::-moz-range-track { height: 6px; border-radius: 99px; background: color-mix(in oklch, var(--foreground) 14%, transparent); }
+input[type="range"]::-moz-range-progress { height: 6px; border-radius: 99px; background: var(--primary); }
+input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--primary); background: var(--foreground); box-shadow: 0 2px 12px color-mix(in oklch, var(--primary) 55%, transparent); }
+input[type="range"]:active::-webkit-slider-thumb { box-shadow: 0 0 0 8px color-mix(in oklch, var(--primary) 22%, transparent), 0 2px 12px color-mix(in oklch, var(--primary) 55%, transparent); }
+
+/* Upload areas */
+.drop-zone { position: relative; overflow: hidden; background: linear-gradient(180deg, color-mix(in oklch, var(--primary) 4%, transparent), transparent); transition: transform 500ms var(--ease-spring), border-color 300ms ease, background-color 300ms ease; }
+.drop-zone:hover { transform: translateY(-3px) scale(1.01); }
+.drop-zone.is-over { transform: scale(1.025); }
+.drop-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; color: var(--primary); background: color-mix(in oklch, var(--primary) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 30%, transparent); transition: transform 600ms var(--ease-spring), background-color 300ms ease; }
+.drop-zone:hover .drop-icon, .drop-zone.is-over .drop-icon { transform: translateY(-4px) scale(1.1); background: color-mix(in oklch, var(--primary) 22%, transparent); }
+.drop-icon svg { animation: float-y 3.4s ease-in-out infinite; }
+
+/* Primary buttons get a light sweep on hover */
+button.bg-primary:not(.sticker), a.bg-primary { position: relative; overflow: hidden; }
+button.bg-primary:not(.sticker)::after { content: ""; position: absolute; inset: 0; pointer-events: none; transform: translateX(-130%); background: linear-gradient(110deg, transparent 35%, color-mix(in oklch, white 38%, transparent) 50%, transparent 65%); transition: transform 800ms var(--ease-out); }
+button.bg-primary:not(.sticker):not(:disabled):hover::after { transform: translateX(130%); }
+button.bg-primary:not(:disabled):not(.sticker):hover { box-shadow: 0 8px 28px color-mix(in oklch, var(--primary) 38%, transparent); }
+
+/* Cards glide in as they scroll into view (browsers without scroll timelines keep the load-in animation) */
+@supports (animation-timeline: view()) {
+  .studio-content .anim-rise { animation: reveal linear backwards; animation-timeline: view(); animation-range: entry 0% entry 40%; }
+}
+@keyframes reveal { from { opacity: 0; transform: translateY(44px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes float-y { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

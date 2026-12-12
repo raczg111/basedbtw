@@ -332,3 +332,34 @@ describe("refineCuesWithOnsets", () => {
     expect(refined[0]?.start).toBe(0.5); // snaps to closest
   });
 });
+
+describe("word start, middle and end", () => {
+  it("hits hard at the start of a word and eases off", async () => {
+    const { popAt } = await import("./bratify");
+    const word = { start: 1, end: 2, mid: 1.5 };
+    expect(popAt(word, 0.9)).toBe(0);
+    expect(popAt(word, 1)).toBe(1);
+    expect(popAt(word, 1.04)).toBeCloseTo(0.5, 1);
+    expect(popAt(word, 1.3)).toBe(0);
+    expect(popAt(word, 2)).toBe(0);
+  });
+
+  it("gives long words a lighter accent on the middle, short ones none", async () => {
+    const { popAt } = await import("./bratify");
+    expect(popAt({ start: 1, end: 2, mid: 1.5 }, 1.5)).toBeCloseTo(0.55, 5);
+    expect(popAt({ start: 1, end: 1.3, mid: 1.15 }, 1.15)).toBe(0);
+  });
+
+  it("cuts a word into attack, rest, accent and rest, and never changes the total length", async () => {
+    const { cuesToPopSegments } = await import("./bratify");
+    const segments = cuesToPopSegments([{ text: "hello", start: 1, end: 2, mid: 1.5 }], 4);
+    expect(segments.map((s) => [s.text, s.pop])).toEqual([["", 0], ["hello", 1], ["hello", 0], ["hello", 0.55], ["hello", 0], ["", 0]]);
+    expect(segments.reduce((sum, s) => sum + s.duration, 0)).toBeCloseTo(4, 5);
+  });
+
+  it("keeps the middle through normalising and shifting", async () => {
+    const { normalizeCues, shiftCues } = await import("./bratify");
+    const [cue] = shiftCues(normalizeCues([{ text: "Hi", start: 1, end: 2, mid: 1.4 }], 10), 0.5);
+    expect(cue).toMatchObject({ text: "hi", start: 1.5, end: 2.5, mid: 1.9 });
+  });
+});
