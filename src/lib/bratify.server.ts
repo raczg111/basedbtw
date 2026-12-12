@@ -1,7 +1,7 @@
 import { GatewayError, transcribeAudio } from "@lovable.dev/ai-gateway";
 import { parseAiCues } from "./bratify";
 
-/** Transcription model for vocal activity detection. */
+/** Transcription model for vocal activity detection only. */
 const TRANSCRIBE_MODEL = "google/gemini-3.5-transcribe" as const;
 
 export type AiAlignInput = {
@@ -26,8 +26,8 @@ function base64WavToBlob(base64: string): Blob {
   return new Blob([bytes], { type: "audio/wav" });
 }
 
-/** Get vocal segments from ASR - when is someone singing, roughly how many words. */
-async function getVocalSegmentsFromASR(audio: string): Promise<{ start: number; end: number; wordCount: number }[]> {
+/** Get vocal segments from ASR - when is singing happening (start/end of phrases). */
+async function getVocalSegmentsFromASR(audio: string): Promise<{ start: number; end: number }[]> {
   const blob = base64WavToBlob(audio);
   const response = await transcribeAudio({
     model: TRANSCRIBE_MODEL,
@@ -39,105 +39,127 @@ async function getVocalSegmentsFromASR(audio: string): Promise<{ start: number; 
   const words = data?.words ?? [];
   if (!words.length) return [];
 
-  // Group words into contiguous segments (gap < 0.5s = same segment)
-  const segments: { start: number; end: number; wordCount: number }[] = [];
+  // Group words into contiguous vocal segments (gap < 0.6s = same phrase)
+  const segments: { start: number; end: number }[] = [];
   let currentStart = parseFloat(words[0].startOffset ?? "0");
   let currentEnd = parseFloat(words[0].endOffset ?? "0");
-  let count = 1;
 
   for (let i = 1; i < words.length; i++) {
     const start = parseFloat(words[i].startOffset ?? "0");
     const end = parseFloat(words[i].endOffset ?? "0");
-    if (start - currentEnd < 0.5) {
-      // Same segment
+    if (start - currentEnd < 0.6) {
+      // Same vocal phrase
       currentEnd = end;
-      count++;
     } else {
-      // New segment
-      segments.push({ start: currentStart, end: currentEnd, wordCount: count });
+      // Gap - new vocal phrase
+      if (currentEnd - currentStart > 0.3) { // Only keep segments > 300ms
+        segments.push({ start: currentStart, end: currentEnd });
+      }
       currentStart = start;
       currentEnd = end;
-      count = 1;
     }
   }
-  segments.push({ start: currentStart, end: currentEnd, wordCount: count });
+  if (currentEnd - currentStart > 0.3) {
+    segments.push({ start: currentStart, end: currentEnd });
+  }
   return segments;
 }
 
-/** Distribute user's lyrics words across vocal segments proportionally, then snap to local onsets. */
-function distributeLyricsToSegments(
+/** Distribute user's lyrics words evenly across all onsets within vocal segments. */
+function distributeLyricsToOnsets(
   lyrics: string,
-  segments: { start: number; end: number; wordCount: number }[],
+  vocalSegments: { start: number; end: number }[],
   localOnsets: number[],
   clipLength: number,
 ): import("./bratify").BratCue[] {
   const lyricWords = lyrics.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!lyricWords.length || !segments.length) return [];
+  if (!lyricWords.length) return [];
 
-  // Total words ASR thinks were sung
-  const totalAsrWords = segments.reduce((sum, s) => sum + s.wordCount, 0);
-  if (totalAsrWords === 0) return [];
+  // Collect all onsets that fall within vocal segments
+  const vocalOnsets = localOnsets.filter((onset) =>
+    vocalSegments.some((seg) => onset >= seg.start && onset <= seg.end)
+  );
 
-  const cues: import("./bratify").BratCue[] = [];
-  let wordIdx = 0;
-
-  for (const seg of segments) {
-    if (wordIdx >= lyricWords.length) break;
-
-    // How many of user's words go in this segment (proportional to ASR word count)
-    const share = Math.round((lyricWords.length * seg.wordCount) / totalAsrWords);
-    const count = Math.min(share, lyricWords.length - wordIdx);
-    if (count <= 0) continue;
-
-    const segWords = lyricWords.slice(wordIdx, wordIdx + count);
-    wordIdx += count;
-
-    // Find local onsets within this segment
-    const segOnsets = localOnsets.filter((t) => t >= seg.start && t <= seg.end);
-    const starts = segOnsets.length >= count
-      ? segOnsets.slice(0, count)
-      : Array.from({ length: count }, (_, i) => seg.start + ((seg.end - seg.start) * i) / count);
-
-    for (let i = 0; i < count; i++) {
-      const word = segWords[i];
-      if (!word) continue;
-      const start = starts[i] ?? seg.start;
-      const nextStart = starts[i + 1] ?? (i === count - 1 ? seg.end : start);
-      cues.push({
-        text: word,
-        start,
-        end: nextStart,
-      });
-    }
+  if (vocalOnsets.length === 0) {
+    // No onsets in vocal segments - fall back to even distribution across segments
+    return distributeEvenlyAcrossSegments(lyricWords, vocalSegments, clipLength);
   }
 
-  // Fix ends: each word ends at next word's start (or clip end)
-  for (let i = 0; i < cues.length; i++) {
-    const current = cues[i];
-    if (!current) continue;
-    const nextStart = i + 1 < cues.length ? cues[i + 1]?.start ?? clipLength : clipLength;
-    current.end = Math.min(nextStart, clipLength);
+  // If we have more words than onsets, some words share onsets (fast lyrics)
+  // If fewer words, some onsets are unused
+  const cues: import("./bratify").BratCue[] = [];
+
+  for (let i = 0; i < lyricWords.length; i++) {
+    const word = lyricWords[i];
+    if (!word) continue;
+
+    // Map word index to onset index (proportional)
+    const onsetIdx = Math.min(
+      Math.floor((i * vocalOnsets.length) / Math.max(1, lyricWords.length)),
+      vocalOnsets.length - 1
+    );
+    const start = vocalOnsets[onsetIdx] ?? vocalSegments[0]?.start ?? 0;
+    const nextOnsetIdx = i + 1 < lyricWords.length
+      ? Math.min(Math.floor(((i + 1) * vocalOnsets.length) / Math.max(1, lyricWords.length)), vocalOnsets.length - 1)
+      : -1;
+    const nextStart = nextOnsetIdx >= 0 ? (vocalOnsets[nextOnsetIdx] ?? clipLength) : clipLength;
+
+    cues.push({
+      text: word,
+      start,
+      end: Math.min(nextStart, clipLength),
+    });
   }
 
   return cues;
 }
 
-/** Main AI alignment: ASR for vocal segments + local onsets for precise timing. */
+/** Fallback: distribute words evenly across vocal segments when no onsets available. */
+function distributeEvenlyAcrossSegments(
+  lyricWords: string[],
+  segments: { start: number; end: number }[],
+  clipLength: number,
+): import("./bratify").BratCue[] {
+  if (!segments.length) return [];
+
+  const cues: import("./bratify").BratCue[] = [];
+  const totalDuration = segments.reduce((sum, s) => sum + (s.end - s.start), 0);
+  let wordIdx = 0;
+
+  for (const seg of segments) {
+    const segDuration = seg.end - seg.start;
+    const wordShare = Math.round((lyricWords.length * segDuration) / totalDuration);
+    const count = Math.min(wordShare, lyricWords.length - wordIdx);
+    if (count <= 0) continue;
+
+    for (let i = 0; i < count; i++) {
+      const word = lyricWords[wordIdx++];
+      if (!word) continue;
+      const start = seg.start + (segDuration * i) / count;
+      const end = seg.start + (segDuration * (i + 1)) / count;
+      cues.push({ text: word, start, end: Math.min(end, clipLength) });
+    }
+  }
+
+  return cues;
+}
+
+/** Main AI alignment: ASR finds vocal segments, local onsets provide precise timing. */
 export async function aiAlignLyrics({ lyrics, length, onsets, audio }: AiAlignInput): Promise<AiAlignResult> {
   if (!audio) {
     return { cues: [], ai: false, heard: false };
   }
 
   try {
-    // 1. Get vocal segments from ASR (when is singing happening, roughly how many words)
+    // 1. Get vocal segments from ASR (where is singing happening)
     const segments = await getVocalSegmentsFromASR(audio);
     if (!segments.length) {
       console.warn("Bratify ASR: no vocal segments detected");
       return { cues: [], ai: false, heard: true };
     }
 
-    // 2. Distribute user's lyrics across those segments using local onsets for precision
-    const cues = distributeLyricsToSegments(lyrics, segments, onsets, length);
+    // 2. Distribute user's lyrics across onsets within those segments
+    const cues = distributeLyricsToOnsets(lyrics, segments, onsets, length);
 
     if (!cues.length) {
       console.warn("Bratify: no cues generated");
