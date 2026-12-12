@@ -262,7 +262,7 @@ describe("brat AI listener audio", () => {
 
   it("reads cues from a reply with code fences or prose", () => {
     const cues = readAiCues(
-      'Here you go:\n```json\n{"cues":[{"text":"Hello","start":0.4,"end":1.2}]}\n```',
+      'Here you go:\n```json\n{"cues":[{"text":"Hello","start":0.4,"middle":0.8,"end":1.2}]}\n```',
       4,
     );
     expect(cues).toEqual([{ text: "hello", start: 0.4, end: 1.2 }]);
@@ -275,9 +275,9 @@ describe("brat AI listener audio", () => {
     const cues = readAiCues(
       JSON.stringify({
         cues: [
-          { text: "late", start: 9, end: 12 },
-          { text: "first", start: 1, end: 2 },
-          { text: "broken", start: "x", end: 3 },
+          { text: "late", start: 9, middle: 10.5, end: 12 },
+          { text: "first", start: 1, middle: 1.5, end: 2 },
+          { text: "broken", start: "x", middle: 2, end: 3 },
         ],
       }),
       10,

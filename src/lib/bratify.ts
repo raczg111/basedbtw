@@ -219,7 +219,8 @@ export function base64Bytes(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** Read the cues the AI listener returns, tolerating code fences and extra prose. */
+/** Read the cues the AI listener returns, tolerating code fences and extra prose.
+ * Now expects start, middle, end for each word. Validates middle is between start and end. */
 export function parseAiCues(text: string, length: number): BratCue[] | null {
   const from = text.indexOf("{");
   const to = text.lastIndexOf("}");
@@ -233,14 +234,23 @@ export function parseAiCues(text: string, length: number): BratCue[] | null {
       const {
         text: cueText,
         start,
+        middle,
         end,
       } = item as {
         text?: unknown;
         start?: unknown;
+        middle?: unknown;
         end?: unknown;
       };
-      if (typeof cueText !== "string" || typeof start !== "number" || typeof end !== "number")
+      if (
+        typeof cueText !== "string" ||
+        typeof start !== "number" ||
+        typeof middle !== "number" ||
+        typeof end !== "number"
+      )
         continue;
+      // Validate: start < middle < end
+      if (!(start < middle && middle < end)) continue;
       cues.push({ text: cueText, start, end });
     }
     return normalizeCues(cues, length);
