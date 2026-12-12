@@ -1,7 +1,7 @@
 import { GatewayError, transcribeAudio } from "@lovable.dev/ai-gateway";
 import { parseAiCues } from "./bratify";
 
-/** Transcription models available. */
+/** Transcription model for vocal activity detection. */
 const TRANSCRIBE_MODEL = "google/gemini-3.5-transcribe" as const;
 
 export type AiAlignInput = {
@@ -12,7 +12,6 @@ export type AiAlignInput = {
   audio?: string | undefined;
 };
 
-/** Result of aligning lyrics to transcription. */
 export type AiAlignResult = {
   cues: import("./bratify").BratCue[];
   ai: boolean;
@@ -27,59 +26,92 @@ function base64WavToBlob(base64: string): Blob {
   return new Blob([bytes], { type: "audio/wav" });
 }
 
-/** Align user lyrics to transcribed words using longest common subsequence. */
-function alignLyricsToTranscription(
+/** Get vocal segments from ASR - when is someone singing, roughly how many words. */
+async function getVocalSegmentsFromASR(audio: string): Promise<{ start: number; end: number; wordCount: number }[]> {
+  const blob = base64WavToBlob(audio);
+  const response = await transcribeAudio({
+    model: TRANSCRIBE_MODEL,
+    file: blob,
+    language: "en",
+  });
+
+  const data = response as any;
+  const words = data?.words ?? [];
+  if (!words.length) return [];
+
+  // Group words into contiguous segments (gap < 0.5s = same segment)
+  const segments: { start: number; end: number; wordCount: number }[] = [];
+  let currentStart = parseFloat(words[0].startOffset ?? "0");
+  let currentEnd = parseFloat(words[0].endOffset ?? "0");
+  let count = 1;
+
+  for (let i = 1; i < words.length; i++) {
+    const start = parseFloat(words[i].startOffset ?? "0");
+    const end = parseFloat(words[i].endOffset ?? "0");
+    if (start - currentEnd < 0.5) {
+      // Same segment
+      currentEnd = end;
+      count++;
+    } else {
+      // New segment
+      segments.push({ start: currentStart, end: currentEnd, wordCount: count });
+      currentStart = start;
+      currentEnd = end;
+      count = 1;
+    }
+  }
+  segments.push({ start: currentStart, end: currentEnd, wordCount: count });
+  return segments;
+}
+
+/** Distribute user's lyrics words across vocal segments proportionally, then snap to local onsets. */
+function distributeLyricsToSegments(
   lyrics: string,
-  transcribedWords: { word: string; start: number; end: number }[],
+  segments: { start: number; end: number; wordCount: number }[],
+  localOnsets: number[],
   clipLength: number,
 ): import("./bratify").BratCue[] {
   const lyricWords = lyrics.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!lyricWords.length || !transcribedWords.length) return [];
+  if (!lyricWords.length || !segments.length) return [];
 
-  // Simple greedy alignment: walk through lyrics, find best match in transcription
+  // Total words ASR thinks were sung
+  const totalAsrWords = segments.reduce((sum, s) => sum + s.wordCount, 0);
+  if (totalAsrWords === 0) return [];
+
   const cues: import("./bratify").BratCue[] = [];
-  let transIdx = 0;
+  let wordIdx = 0;
 
-  for (let i = 0; i < lyricWords.length; i++) {
-    const target = lyricWords[i];
-    if (!target) continue;
-    let bestIdx = -1;
-    let bestScore = 0;
+  for (const seg of segments) {
+    if (wordIdx >= lyricWords.length) break;
 
-    // Look ahead in transcription for the best match
-    for (let k = transIdx; k < Math.min(transIdx + 8, transcribedWords.length); k++) {
-      const rawWord = transcribedWords[k]?.word;
-      if (!rawWord) continue;
-      const tw = rawWord.toLowerCase().replace(/[^\w']/g, "");
-      if (!tw) continue;
-      // Simple similarity: exact match > prefix match > substring
-      let score = 0;
-      if (tw === target) score = 3;
-      else if (tw.startsWith(target) || target.startsWith(tw)) score = 2;
-      else if (tw.includes(target) || target.includes(tw)) score = 1;
+    // How many of user's words go in this segment (proportional to ASR word count)
+    const share = Math.round((lyricWords.length * seg.wordCount) / totalAsrWords);
+    const count = Math.min(share, lyricWords.length - wordIdx);
+    if (count <= 0) continue;
 
-      if (score > bestScore) {
-        bestScore = score;
-        bestIdx = k;
-      }
-    }
+    const segWords = lyricWords.slice(wordIdx, wordIdx + count);
+    wordIdx += count;
 
-    if (bestIdx >= 0 && bestScore > 0) {
-      const matched = transcribedWords[bestIdx];
-      if (!matched) continue;
+    // Find local onsets within this segment
+    const segOnsets = localOnsets.filter((t) => t >= seg.start && t <= seg.end);
+    const starts = segOnsets.length >= count
+      ? segOnsets.slice(0, count)
+      : Array.from({ length: count }, (_, i) => seg.start + ((seg.end - seg.start) * i) / count);
+
+    for (let i = 0; i < count; i++) {
+      const word = segWords[i];
+      if (!word) continue;
+      const start = starts[i] ?? seg.start;
+      const nextStart = starts[i + 1] ?? (i === count - 1 ? seg.end : start);
       cues.push({
-        text: target,
-        start: matched.start,
-        end: matched.end,
+        text: word,
+        start,
+        end: nextStart,
       });
-      transIdx = bestIdx + 1;
-    } else {
-      // No match found - skip this lyric word
-      console.warn(`Bratify: could not align lyric word "${target}"`);
     }
   }
 
-  // Fix ends: each word ends at next word's start
+  // Fix ends: each word ends at next word's start (or clip end)
   for (let i = 0; i < cues.length; i++) {
     const current = cues[i];
     if (!current) continue;
@@ -90,50 +122,25 @@ function alignLyricsToTranscription(
   return cues;
 }
 
-/** Main AI alignment: transcribe with proper ASR, then align lyrics. */
+/** Main AI alignment: ASR for vocal segments + local onsets for precise timing. */
 export async function aiAlignLyrics({ lyrics, length, onsets, audio }: AiAlignInput): Promise<AiAlignResult> {
   if (!audio) {
     return { cues: [], ai: false, heard: false };
   }
 
   try {
-    const blob = base64WavToBlob(audio);
-
-    // Call proper transcription API with word timestamps
-    const response = await transcribeAudio({
-      model: TRANSCRIBE_MODEL,
-      file: blob,
-      language: "en",
-      // The gateway SDK forces JSON output and handles timestamp_granularities
-    });
-
-    const data = response as any;
-    // Response structure: { text: string, words?: { word: string, startOffset: string, endOffset: string }[] }
-    const words = data?.words ?? [];
-    if (!words.length) {
-      console.warn("Bratify ASR returned no words");
+    // 1. Get vocal segments from ASR (when is singing happening, roughly how many words)
+    const segments = await getVocalSegmentsFromASR(audio);
+    if (!segments.length) {
+      console.warn("Bratify ASR: no vocal segments detected");
       return { cues: [], ai: false, heard: true };
     }
 
-    // Convert to our format
-    const transcribedWords = words
-      .map((w: any) => ({
-        word: w.word ?? "",
-        start: parseFloat(w.startOffset ?? "0"),
-        end: parseFloat(w.endOffset ?? "0"),
-      }))
-      .filter((w: any) => w.word && w.end > w.start);
-
-    if (!transcribedWords.length) {
-      console.warn("Bratify ASR returned no valid words");
-      return { cues: [], ai: false, heard: true };
-    }
-
-    // Align user lyrics to transcribed words
-    const cues = alignLyricsToTranscription(lyrics, transcribedWords, length);
+    // 2. Distribute user's lyrics across those segments using local onsets for precision
+    const cues = distributeLyricsToSegments(lyrics, segments, onsets, length);
 
     if (!cues.length) {
-      console.warn("Bratify: no lyrics could be aligned to transcription");
+      console.warn("Bratify: no cues generated");
       return { cues: [], ai: false, heard: true };
     }
 
