@@ -10,8 +10,6 @@ import { alignBratLyrics } from "@/lib/bratify.functions";
 import {
   alignWords,
   extractVocalFeatures,
-  lineStartFlags,
-  sungLyricWords,
   type VocalFeatures,
 } from "@/lib/bratify-align";
 import { agreesWithLrc, looksLikeLrc, lrcLyrics, lrcPriorFromAudio, lrcWindow, parseLrc, type Lrc } from "@/lib/lrc";
@@ -31,10 +29,11 @@ import {
   popAt,
   detectBeats,
   fallbackCues,
+  lyricWords,
   normalizeCues,
   paintBratFrame,
-  refineCuesWithOnsets,
   shiftCues,
+  tappedCues,
   vocalCues,
   wavBytes,
   type BratAspect,
@@ -110,6 +109,8 @@ export function Bratify() {
   const [aligning, setAligning] = useState(false);
   const [aiUsed, setAiUsed] = useState(false);
   const [aiNote, setAiNote] = useState("");
+  const [tap, setTap] = useState<{ words: string[]; times: number[] } | null>(null);
+  const [slow, setSlow] = useState(true);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [ready, setReady] = useState<ExportedFile | null>(null);
@@ -329,6 +330,59 @@ export function Bratify() {
     }
   };
 
+  const stopTapping = () => {
+    const element = audio.current;
+    if (element) {
+      element.pause();
+      element.playbackRate = 1;
+    }
+    setTap(null);
+  };
+
+  /** Tapped times replace whatever was there, and no automatic pass may overwrite them. */
+  const finishTapping = (words: string[], times: number[]) => {
+    stopTapping();
+    const next = tappedCues(words, times, clip);
+    if (!next.length) return;
+    aiKey.current = aiKeyValue;
+    aiCues.current = next;
+    setCues(next);
+    setAiUsed(false);
+    setAiNote(`Timed by your taps: ${times.length} of ${words.length} words.`);
+  };
+
+  const startTapping = async () => {
+    const element = audio.current;
+    if (!element || !url) return;
+    aiTicket.current += 1;
+    aiAttempt.current = aiKeyValue;
+    setAligning(false);
+    setAiNote("");
+    setSync("vocals");
+    await ensureGraph()?.ctx.resume();
+    element.currentTime = start;
+    element.playbackRate = slow ? 0.5 : 1;
+    setTap({ words: lyricWords(clipLyrics), times: [] });
+    await element.play();
+  };
+
+  const tapWord = () => {
+    const element = audio.current;
+    if (!tap || !element) return;
+    const at = element.currentTime - start;
+    // Taps only count while the clip is playing, and two can't share a moment.
+    if (element.paused || at < 0 || at >= clip || at <= (tap.times.at(-1) ?? -1) + 0.03) return;
+    const times = [...tap.times, at];
+    if (times.length === tap.words.length) finishTapping(tap.words, times);
+    else setTap({ words: tap.words, times });
+  };
+
+  // A new song, clip or lyrics makes half-finished taps meaningless.
+  useEffect(() => {
+    setTap(null);
+    if (audio.current) audio.current.playbackRate = 1;
+  }, [aiKeyValue]);
+
   const seek = (value: number) => {
     const element = audio.current;
     if (!element) return;
@@ -369,70 +423,30 @@ export function Bratify() {
           },
         });
         if (aiTicket.current !== ticket) return;
-        const heard = result.words ?? [];
-        if (result.ai && (result.cues.length > 0 || heard.length > 0)) {
+        // Only the model's own word times count; nothing is guessed and labelled "AI".
+        const next = result.cues?.length ? normalizeCues(result.cues, clip) : [];
+        const reference = lrcRef.current;
+        if (next.length && reference && !agreesWithLrc(next, reference.cues, reference.lineStarts)) {
+          setAiUsed(false);
+          setAiNote("The AI's timing disagreed with your LRC, so the LRC timing stays.");
+        } else if (next.length) {
           aiKey.current = key;
-          // A transcript-only answer has no clock. Keep only the words it heard, mapped back onto
-          // the user's lyrics, and let the audio decide when each one lands. When a model clock
-          // does exist it is used as a prior and corrected, never trusted outright.
-          const clean = sungLyricWords(clipLyrics, heard);
-          // A model clock that lost some of the sung words would drop them from the video.
-          const timed = result.timed !== false && result.cues.length > 0 && result.cues.length >= clean.length;
-          if (!timed && (lrcRef.current || !clean.length)) {
-            setAiUsed(false);
-            setAiNote(
-              lrcRef.current
-                ? "AI heard the singer; your LRC already times these words, so it stays."
-                : "What AI heard didn't match your lyrics, so the voice-band timing stays on.",
-            );
-            return;
-          }
-          const texts = clean;
-          const prior: BratCue[] = timed ? result.cues : texts.map((text) => ({ text, start: 0, end: 0 }));
-          const flags = lineStartFlags(clipLyrics, prior.map((cue) => cue.text));
-          const deep = features?.frames ? alignWords(clipLyrics, features, clip, prior, "ai", flags, timed) : null;
-          const reference = lrcRef.current;
-          const disagrees =
-            deep && reference ? !agreesWithLrc(deep.cues, reference.cues, reference.lineStarts) : false;
-          if (disagrees) {
-            setAiUsed(false);
-            setAiNote("The AI's timing disagreed with your LRC, so the LRC timing stays.");
-            return;
-          }
-          const next = deep?.cues.length
-            ? deep.cues
-            : timed
-              ? normalizeCues(refineCuesWithOnsets(result.cues, clipVocals.onsets, clip, 0.12), clip)
-              : [];
-          if (!next.length) {
-            setAiUsed(false);
-            setAiNote(
-              features?.frames
-                ? "AI heard the singer, but no word could be placed on an attack — try “Re-time”."
-                : "Still listening to the audio — try “Re-time” in a moment.",
-            );
-            return;
-          }
           aiCues.current = next;
           setCues(next);
           setAiUsed(true);
-          const corrected =
-            deep && Math.abs(deep.drift) >= 0.2
-              ? ` Its clock was ${Math.abs(deep.drift).toFixed(1)}s out, so it was corrected.`
-              : "";
-          setAiNote(`AI heard the singer. Every word was pulled onto a real vocal attack.${corrected}`);
-        } else if (result.heard) {
-          setAiUsed(false);
-          setAiNote(
-            "AI listened but found no sung words in this clip — move Start at to the verse, or keep the voice-band timing.",
-          );
+          setAiNote(`AI timed ${next.length} words from the singing.`);
         } else {
           setAiUsed(false);
-          setAiNote(
-            mode === "manual"
-              ? "AI timing isn't available right now, so the voice-band timing stays on."
-              : "",
-          );
+          const why = result.problem
+            ? `The AI service failed (${result.problem}).`
+            : result.clock
+              ? "What AI heard didn't match your lyrics."
+              : result.ai
+                ? "The AI service sent no word times."
+                : result.heard
+                  ? "AI found no sung words in this clip — move Start at to the verse."
+                  : "AI timing isn't available right now.";
+          setAiNote(mode === "manual" || result.heard ? `${why} Use “Tap to sync” for exact timing.` : "");
         }
       } catch {
         if (aiTicket.current !== ticket) return;
@@ -446,7 +460,7 @@ export function Bratify() {
         if (aiTicket.current === ticket) setAligning(false);
       }
     },
-    [aiKeyValue, source, clipLyrics, features, clip, sung, clipVocals, clipBeats, clipAudio],
+    [aiKeyValue, source, clipLyrics, clip, sung, clipVocals, clipBeats, clipAudio],
   );
 
   /** Takes an LRC (from a file or pasted): its lines become the lyrics and its timestamps become anchors. */
@@ -505,11 +519,11 @@ export function Bratify() {
 
   /** Listen to the singer automatically once the clip is decoded, and again after a re-clip. */
   useEffect(() => {
-    if (sync !== "vocals" || !source || !clipLyrics.trim() || !decoded || !features) return;
+    if (sync !== "vocals" || tap || !source || !clipLyrics.trim() || !decoded || !features) return;
     if (aiAttempt.current === aiKeyValue) return;
     const timer = setTimeout(() => void detect("auto"), 800);
     return () => clearTimeout(timer);
-  }, [sync, source, clipLyrics, decoded, features, aiKeyValue, detect]);
+  }, [sync, tap, source, clipLyrics, decoded, features, aiKeyValue, detect]);
 
   const save = async () => {
     if (!source || !lyrics.trim() || !segments.length) return;
@@ -623,7 +637,56 @@ export function Bratify() {
             <Sparkles />
             {aligning ? "Listening…" : aiUsed ? "Re-time with AI" : "AI align"}
           </Button>
+          <Button
+            variant="outline"
+            onClick={() => void startTapping()}
+            disabled={!source || !clipLyrics.trim() || !decoded || busy || Boolean(tap)}
+          >
+            Tap to sync
+          </Button>
+          <label className="flex items-center gap-1 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={slow}
+              disabled={Boolean(tap)}
+              onChange={(event) => setSlow(event.target.checked)}
+            />
+            Half speed
+          </label>
         </div>
+        {tap && (
+          <div className="space-y-2 rounded-lg border border-primary bg-primary/10 p-3">
+            <Button
+              autoFocus
+              className="h-24 w-full touch-manipulation text-2xl"
+              aria-label={`Tap when you hear: ${tap.words[tap.times.length] ?? ""}`}
+              onPointerDown={tapWord}
+              onKeyDown={(event) => {
+                if (event.key !== " " && event.key !== "Enter") return;
+                event.preventDefault();
+                if (!event.repeat) tapWord();
+              }}
+              // Screen readers only send a click; pointer and keys are handled above.
+              onClick={(event) => {
+                if (event.detail === 0) tapWord();
+              }}
+            >
+              {tap.words[tap.times.length]}
+            </Button>
+            <p className="text-xs text-muted-foreground" aria-live="polite">
+              Tap (or press Space) the moment each word is sung. {tap.times.length} of{" "}
+              {tap.words.length} done.
+            </p>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => finishTapping(tap.words, tap.times)}>
+                Done
+              </Button>
+              <Button size="sm" variant="ghost" onClick={stopTapping}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
         <Textarea
           value={lyrics}
           onChange={(event) => editLyrics(event.target.value)}

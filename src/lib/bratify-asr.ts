@@ -21,7 +21,10 @@ function firstNumber(source: Record<string, unknown>, keys: string[]): number | 
   for (const key of keys) {
     const raw = source[key];
     if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-    if (typeof raw === "string" && raw.trim() && Number.isFinite(Number(raw))) return Number(raw);
+    if (typeof raw === "string") {
+      const text = raw.trim().replace(/s$/, "");
+      if (text && Number.isFinite(Number(text))) return Number(text);
+    }
   }
   return undefined;
 }
@@ -89,82 +92,85 @@ function comparable(word: string) {
 }
 
 function similarity(a: string, b: string): number {
-  if (!a || !b) return 0;
+  if (!a || !b) return -1;
   if (a === b) return 3;
-  if (a.startsWith(b) || b.startsWith(a)) return 2;
-  if (a.includes(b) || b.includes(a)) return 1;
-  return -2;
+  return Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a)) ? 2 : -1;
 }
 
 /**
- * Puts the user's lyric words on the model's word clock. A word is matched in order (an LCS, so a
- * skipped or extra word never shifts the rest); unmatched lyric words cannot be timed, so they are
- * left out rather than guessed. Each word ends where the next timed word starts.
+ * Puts the user's lyric words on the model's word clock. The heard words are located as one
+ * stretch anywhere in the lyrics (local alignment), so a whole song can stay pasted. Times come
+ * from the model; only a word it missed between two heard ones is placed by sharing their time.
  */
-export function alignLyricsToAsrWords(lyrics: string, asrWords: TimedWord[], clipLength: number): BratCue[] {
+export function alignLyricsToAsrWords(
+  lyrics: string,
+  asrWords: TimedWord[],
+  clipLength: number,
+): BratCue[] {
   const words = lyricWords(lyrics).slice(0, MAX_WORDS);
   const heard = asrWords
     .map((word) => ({ ...word, norm: comparable(word.word) }))
     .filter((word) => word.norm);
   if (!words.length || !heard.length || !(clipLength > 0)) return [];
 
-  const n = words.length;
-  const m = heard.length;
-  const score: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(Number.NEGATIVE_INFINITY));
-  const from: { i: number; j: number; matched: boolean }[][] = Array.from({ length: n + 1 }, () =>
-    new Array(m + 1).fill(null).map(() => ({ i: 0, j: 0, matched: false })),
-  );
-  score[0]![0] = 0;
+  // Smith-Waterman; each cell remembers its matched (lyric, heard) pairs as a linked list.
+  type Pair = { i: number; j: number; previous: Pair | null };
+  type Cell = { score: number; pairs: Pair | null };
+  const none: Cell = { score: 0, pairs: null };
+  let row: Cell[] = [];
+  let best = none;
+  words.forEach((word, i) => {
+    const lyric = comparable(word);
+    const next: Cell[] = [];
+    heard.forEach((said, j) => {
+      const match = similarity(lyric, said.norm);
+      const diagonal = row[j - 1] ?? none;
+      let cell: Cell = {
+        score: diagonal.score + match,
+        pairs: match > 0 ? { i, j, previous: diagonal.pairs } : diagonal.pairs,
+      };
+      for (const from of [row[j] ?? none, next[j - 1] ?? none])
+        if (from.score - 1 > cell.score) cell = { score: from.score - 1, pairs: from.pairs };
+      if (cell.score <= 0) cell = none;
+      next.push(cell);
+      if (cell.score > best.score) best = cell;
+    });
+    row = next;
+  });
 
-  for (let i = 0; i <= n; i++) {
-    for (let j = 0; j <= m; j++) {
-      const current = score[i]?.[j] ?? Number.NEGATIVE_INFINITY;
-      if (!Number.isFinite(current)) continue;
-      if (i < n && current > (score[i + 1]?.[j] ?? Number.NEGATIVE_INFINITY)) {
-        score[i + 1]![j] = current;
-        from[i + 1]![j] = { i, j, matched: false };
-      }
-      if (j < m && current > (score[i]?.[j + 1] ?? Number.NEGATIVE_INFINITY)) {
-        score[i]![j + 1] = current;
-        from[i]![j + 1] = { i, j, matched: false };
-      }
-      if (i < n && j < m) {
-        const lyric = comparable(words[i] ?? "");
-        const heardWord = heard[j]?.norm ?? "";
-        const next = current + similarity(lyric, heardWord);
-        if (lyric && next > (score[i + 1]?.[j + 1] ?? Number.NEGATIVE_INFINITY)) {
-          score[i + 1]![j + 1] = next;
-          from[i + 1]![j + 1] = { i, j, matched: true };
-        }
-      }
-    }
-  }
+  const pairs: Pair[] = [];
+  for (let pair = best.pairs; pair; pair = pair.previous) pairs.unshift(pair);
+  // A couple of chance matches in a long transcript are not the same song.
+  if (
+    pairs.length < Math.max(Math.min(2, heard.length, words.length), Math.ceil(heard.length * 0.4))
+  )
+    return [];
 
-  const matched: { word: string; start: number; end: number }[] = [];
-  let i = n;
-  let j = m;
-  while (i > 0 || j > 0) {
-    const step = from[i]?.[j];
-    if (!step) break;
-    if (step.matched) {
-      const word = words[step.i];
-      const heardWord = heard[step.j];
-      if (word && heardWord) matched.push({ word, start: heardWord.start, end: heardWord.end });
+  const placed: { text: string; start: number; end: number }[] = [];
+  pairs.forEach((pair, k) => {
+    const said = heard[pair.j]!;
+    const after = pairs[k + 1];
+    const group = words.slice(pair.i, after ? after.i : pair.i + 1);
+    if (group.length === 1)
+      return void placed.push({ text: group[0]!, start: said.start, end: said.end });
+    const until = Math.max(said.end, heard[after!.j]!.start);
+    const total = group.reduce((sum, word) => sum + word.length, 0);
+    let before = 0;
+    for (const text of group) {
+      const start = said.start + ((until - said.start) * before) / total;
+      before += text.length;
+      placed.push({ text, start, end: said.start + ((until - said.start) * before) / total });
     }
-    i = step.i;
-    j = step.j;
-  }
-  matched.reverse();
+  });
 
   const cues: BratCue[] = [];
-  for (let k = 0; k < matched.length; k++) {
-    const item = matched[k];
-    if (!item) continue;
+  placed.forEach((item, k) => {
     const start = Math.max(0, Math.min(clipLength, item.start));
-    const nextStart = Math.max(start, Math.min(clipLength, matched[k + 1]?.start ?? clipLength));
-    const end = Math.max(start + 0.06, Math.min(clipLength, nextStart));
-    if (end <= start) continue;
-    cues.push({ text: item.word, start, end });
-  }
+    const next = placed[k + 1]?.start;
+    // Stay on screen until the next word, unless the singer really stopped.
+    const stop = next !== undefined && next - item.end < 0.35 ? next : item.end;
+    const end = Math.min(clipLength, Math.max(start + 0.06, stop));
+    if (end > start) cues.push({ text: item.text, start, end });
+  });
   return cues;
 }

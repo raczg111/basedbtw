@@ -56,6 +56,21 @@ export function lyricWords(lyrics: string) {
     .filter(Boolean);
 }
 
+/**
+ * Cues from the user's own taps: each word starts when it was tapped and stays until the next
+ * one, or for a moment when the next tap is far off. Untapped words are left out.
+ */
+export function tappedCues(words: string[], times: number[], length: number): BratCue[] {
+  return normalizeCues(
+    times.map((start, i) => ({
+      text: words[i] ?? "",
+      start,
+      end: Math.min(times[i + 1] ?? length, start + 1.2),
+    })),
+    length,
+  );
+}
+
 /** Clamp, sort and de-overlap cues so they fit the clip. */
 export function normalizeCues(cues: BratCue[], length: number): BratCue[] {
   const sorted = cues
@@ -72,7 +87,8 @@ export function normalizeCues(cues: BratCue[], length: number): BratCue[] {
       b = sorted[i + 1];
     if (a && b) a.end = Math.min(a.end, b.start);
   }
-  for (const c of sorted) if (c.mid !== undefined) c.mid = Math.max(c.start, Math.min(c.end, c.mid));
+  for (const c of sorted)
+    if (c.mid !== undefined) c.mid = Math.max(c.start, Math.min(c.end, c.mid));
   return sorted.filter((c) => c.end - c.start >= 0.05);
 }
 
@@ -530,7 +546,12 @@ export function cuesToPopSegments(cues: BratCue[], length: number): BratSegment[
     const dur = c.end - c.start;
     const attack = Math.min(ATTACK, dur * 0.4);
     push(c.text, attack, 1);
-    if (dur >= 0.5 && c.mid !== undefined && c.mid - ACCENT / 2 > c.start + attack && c.mid + ACCENT / 2 < c.end) {
+    if (
+      dur >= 0.5 &&
+      c.mid !== undefined &&
+      c.mid - ACCENT / 2 > c.start + attack &&
+      c.mid + ACCENT / 2 < c.end
+    ) {
       push(c.text, c.mid - ACCENT / 2 - (c.start + attack), 0);
       push(c.text, ACCENT, 0.55);
       push(c.text, c.end - (c.mid + ACCENT / 2), 0);

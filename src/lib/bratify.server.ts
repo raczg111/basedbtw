@@ -23,6 +23,10 @@ export type AiAlignResult = {
   words: string[];
   /** True when `cues` carries a usable model clock instead of the words alone. */
   timed: boolean;
+  /** The model sent word times, whether or not they matched the lyrics. */
+  clock?: boolean;
+  /** Gateway error code, shown to the user so a failure can be diagnosed. */
+  problem?: string;
 };
 
 const EMPTY: AiAlignResult = { cues: [], ai: false, heard: false, words: [], timed: false };
@@ -38,10 +42,8 @@ function base64WavToBlob(base64: string): Blob {
 /**
  * Listens to the selected clip.
  *
- * The model's job is to say WHAT is sung, not WHEN: gateways commonly return a plain transcript
- * with no word clock. When a clock does come back it is passed on as a rough prior and the browser
- * pulls it onto real sung attacks. When it does not, the heard words are passed on and the browser
- * times them from the audio. Nothing here ever fabricates timing.
+ * The model is asked for a time on every word; those times are used as they are. Without them
+ * nothing is timed by the AI: the browser keeps its own timing and says so.
  */
 export async function aiAlignLyrics({ lyrics, length, audio }: AiAlignInput): Promise<AiAlignResult> {
   if (!audio) return EMPTY;
@@ -51,6 +53,8 @@ export async function aiAlignLyrics({ lyrics, length, audio }: AiAlignInput): Pr
       model: TRANSCRIBE_MODEL,
       file: base64WavToBlob(audio),
       language: "en",
+      // Not in the gateway's typed fields for this model; sent in case it is passed through.
+      ...({ timestamp_granularities: ["word"] } as object),
     });
 
     const timedWords = readTimedWords(response);
@@ -63,10 +67,12 @@ export async function aiAlignLyrics({ lyrics, length, audio }: AiAlignInput): Pr
       heard: true,
       words: words.length ? words : timedWords.map((word) => word.word),
       timed,
+      clock: timedWords.length > 0,
     };
   } catch (error) {
     if (error instanceof GatewayError) {
       console.warn("Bratify transcription failed", error.code, error.ids);
+      return { ...EMPTY, problem: String(error.code) };
     } else {
       console.warn("Bratify transcription error", error);
     }

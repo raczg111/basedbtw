@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  tappedCues,
   analyzeVocals,
   base64Bytes,
   clipAnalysis,
@@ -361,5 +362,16 @@ describe("word start, middle and end", () => {
     const { normalizeCues, shiftCues } = await import("./bratify");
     const [cue] = shiftCues(normalizeCues([{ text: "Hi", start: 1, end: 2, mid: 1.4 }], 10), 0.5);
     expect(cue).toMatchObject({ text: "hi", start: 1.5, end: 2.5, mid: 1.9 });
+  });
+});
+
+describe("tap to sync", () => {
+  it("starts each word at its tap and never holds through a long wait", () => {
+    const cues = tappedCues(["one", "two", "three", "four"], [1, 1.5, 6], 10);
+    expect(cues.map((c) => [c.text, c.start, c.end])).toEqual([
+      ["one", 1, 1.5],
+      ["two", 1.5, 2.7],
+      ["three", 6, 7.2],
+    ]);
   });
 });

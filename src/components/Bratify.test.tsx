@@ -136,7 +136,7 @@ describe("Bratify", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "AI align" }));
     await waitFor(() =>
-      expect(screen.getByText(/AI heard the singer/)).toBeInTheDocument(),
+      expect(screen.getByText(/AI timed \d+ words/)).toBeInTheDocument(),
     );
     expect(alignBratLyrics).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ lyrics: "one two" }) }),
@@ -154,7 +154,7 @@ describe("Bratify", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Lyrics" }), {
       target: { value: "one two" },
     });
-    await waitFor(() => expect(screen.getByText(/AI heard the singer/)).toBeInTheDocument(), {
+    await waitFor(() => expect(screen.getByText(/AI timed \d+ words/)).toBeInTheDocument(), {
       timeout: 4000,
     });
     expect(screen.getByText("AI timed")).toBeInTheDocument();
@@ -188,7 +188,7 @@ describe("Bratify", () => {
     );
   });
 
-  it("never swaps the user's lyrics for a transcript that doesn't match them", async () => {
+  it("says so, instead of guessing, when the AI sends no word times", async () => {
     alignBratLyrics.mockResolvedValue({ ai: true, heard: true, timed: false, cues: [], words: ["banana", "phone"] });
     const { container } = render(<Bratify />);
     uploadSong(container);
@@ -197,7 +197,28 @@ describe("Bratify", () => {
       target: { value: "one two" },
     });
     fireEvent.click(screen.getByRole("button", { name: "AI align" }));
-    await waitFor(() => expect(screen.getByText(/didn't match your lyrics/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/sent no word times/)).toBeInTheDocument());
+  });
+
+  it("times words from the user's taps", async () => {
+    alignBratLyrics.mockResolvedValue({ ai: false, cues: [] });
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+    let now = 0;
+    vi.spyOn(HTMLMediaElement.prototype, "currentTime", "get").mockImplementation(() => now);
+    const { container } = render(<Bratify />);
+    uploadSong(container);
+    await waitFor(() => expect(screen.getByText(/word hits|No vocals found/)).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("textbox", { name: "Lyrics" }), {
+      target: { value: "one two" },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Tap to sync" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Tap to sync" }));
+    const pad = await screen.findByRole("button", { name: "Tap when you hear: one" });
+    now = 1;
+    fireEvent.keyDown(pad, { key: " " });
+    now = 2;
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Tap when you hear: two" }));
+    expect(screen.getByText("Timed by your taps: 2 of 2 words.")).toBeInTheDocument();
   });
 
   it("imports an LRC pasted into the lyrics box and only uses the lines inside the clip", async () => {

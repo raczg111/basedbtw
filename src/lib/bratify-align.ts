@@ -526,76 +526,6 @@ export function lineStartFlags(lyrics: string, texts: string[], provided: boolea
   return flags;
 }
 
-/**
- * Finds the stretch of the user's lyrics that a speech model heard, so the video shows the words
- * as typed. The listener only says WHERE in the lyrics the clip is: every word inside that
- * stretch is kept, including ones it missed or garbled. Returns nothing when the match is too
- * poor to trust.
- */
-export function sungLyricWords(lyrics: string, heard: string[]): string[] {
-  const all = lyricWords(lyrics);
-  const norm = (word: string) => word.toLowerCase().replace(/[^a-z0-9']/g, "");
-  const said = heard.map(norm).filter(Boolean);
-  if (!all.length || !said.length) return [];
-
-  // Local alignment (Smith-Waterman): the best run anywhere in the lyrics, not just near the top.
-  type Cell = { score: number; first: number; hits: number };
-  const none: Cell = { score: 0, first: -1, hits: 0 };
-  let row: Cell[] = said.map(() => none);
-  let best = { ...none, last: -1 };
-  all.forEach((word, i) => {
-    const lyric = norm(word);
-    const next: Cell[] = [];
-    said.forEach((target, j) => {
-      const hit = Boolean(lyric) && closeWord(lyric, target);
-      const diagonal = row[j - 1] ?? none;
-      let cell: Cell = {
-        score: diagonal.score + (hit ? 2 : -1),
-        first: diagonal.first < 0 ? i : diagonal.first,
-        hits: diagonal.hits + (hit ? 1 : 0),
-      };
-      for (const from of [row[j] ?? none, next[j - 1] ?? none])
-        if (from.score - 1 > cell.score) cell = { ...from, score: from.score - 1 };
-      if (cell.score <= 0) cell = none;
-      next.push(cell);
-      if (cell.score > best.score) best = { ...cell, last: i };
-    });
-    row = next;
-  });
-  if (best.hits < Math.max(Math.min(2, said.length), Math.ceil(said.length * 0.6))) return [];
-  // One stray word at either end of the lyrics is a mishearing, not the edge of the clip.
-  const first = best.first === 1 ? 0 : best.first;
-  const last = best.last === all.length - 2 ? all.length - 1 : best.last;
-  return all.slice(first, last + 1);
-}
-
-/** Whether a heard spelling is close enough to a lyric word: exact, a prefix, or one typo. */
-function closeWord(lyric: string, heard: string): boolean {
-  if (lyric === heard) return true;
-  const short = Math.min(lyric.length, heard.length);
-  if (short >= 3 && (lyric.startsWith(heard) || heard.startsWith(lyric))) return true;
-  const longest = Math.max(lyric.length, heard.length);
-  if (longest < 4) return false;
-  return editDistance(lyric, heard) <= Math.max(1, Math.floor(longest / 5));
-}
-
-/** Plain Levenshtein distance, capped early because the words are short. */
-function editDistance(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j++) {
-      current[j] = Math.min(
-        (previous[j] ?? 0) + 1,
-        (current[j - 1] ?? 0) + 1,
-        (previous[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1),
-      );
-    }
-    previous = current;
-  }
-  return previous[b.length] ?? Math.max(a.length, b.length);
-}
-
 /* ---------- drift-correcting alignment ---------- */
 
 type Candidate = { time: number; strength: number; rest: number; virtual: boolean };
@@ -798,9 +728,7 @@ function plausible(path: Path, guess: number[]) {
 /**
  * Time every word against the audio.
  * `prior` holds cues from outside (an imported LRC, or the AI listener); their ORDER and rough
- * timing are used, their drift is not. When `priorTimed` is false the prior only supplies which
- * words are sung and the clock is estimated from the singing itself. Priority: LRC, then AI,
- * then the voice-only estimate.
+ * timing are used, their drift is not. Priority: that prior, then the voice-only estimate.
  */
 export function alignWords(
   lyrics: string,
@@ -809,7 +737,6 @@ export function alignWords(
   prior: BratCue[] = [],
   priorSource: Exclude<PriorSource, "voice"> = "ai",
   lineStarts: boolean[] = [],
-  priorTimed = true,
 ): AlignResult {
   const words = lyricWords(lyrics);
   const attacks = features.onsets;
@@ -819,10 +746,10 @@ export function alignWords(
     attempts.push({
       source: priorSource,
       texts,
-      guess: priorTimed ? prior.map((c) => c.start) : linePrior(lyrics, texts, features, length),
+      guess: prior.map((c) => c.start),
     });
   }
-  if (words.length && (priorTimed || !prior.length)) attempts.push({ source: "voice", texts: words, guess: linePrior(lyrics, words, features, length) });
+  if (words.length) attempts.push({ source: "voice", texts: words, guess: linePrior(lyrics, words, features, length) });
   if (!attempts.length || !features.frames) return { cues: [], source: "voice", drift: 0, confidence: 0 };
 
   let winner: { source: PriorSource; texts: string[]; guess: number[]; path: Path } | null = null;

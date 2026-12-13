@@ -4,7 +4,6 @@ import {
   extractVocalFeatures,
   lineStartFlags,
   syllables,
-  sungLyricWords,
   voicedPrior,
   warpToOnsets,
   type Onset,
@@ -139,26 +138,6 @@ describe("drift-correcting alignment", () => {
     expect(cues[3]!.start).toBeGreaterThan(3);
   });
 
-  it("uses a transcript-only AI answer as words, timing them from the voice", () => {
-    const features = extractVocalFeatures(song(truth, 11), RATE);
-    const words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-    // A listener with no clock: every start is zero, so the times must come from the audio.
-    const untimed = words.map((text) => ({ text, start: 0, end: 0 }));
-    const result = alignWords(
-      "one two three four\nfive six seven eight\nnine ten eleven twelve",
-      features,
-      11,
-      untimed,
-      "ai",
-      [],
-      false,
-    );
-    expect(result.source).toBe("ai");
-    expect(result.cues.length).toBe(12);
-    result.cues.forEach((cue, i) => {
-      expect(Math.abs(cue.start - truth[i]!)).toBeLessThan(0.15);
-    });
-  });
 });
 
 describe("lyrics helpers", () => {
@@ -182,24 +161,6 @@ describe("lyrics helpers", () => {
     expect(guess[1]).toBeCloseTo(1.5, 5);
     expect(guess[2]).toBeCloseTo(10, 5);
     expect(guess[3]).toBeCloseTo(10.5, 5);
-  });
-
-  it("maps what a listener heard onto the user's own words", () => {
-    const lyrics = "trick or treat\nsmell my feet";
-    expect(sungLyricWords(lyrics, ["trik", "or", "treat", "smell"])).toEqual(["trick", "or", "treat", "smell"]);
-    expect(sungLyricWords(lyrics, ["smell", "my", "feet"])).toEqual(["smell", "my", "feet"]);
-    // Nothing recognisable: keep the heard words instead of inventing lyric words.
-    expect(sungLyricWords(lyrics, ["banana", "phone", "tree"])).toEqual([]);
-  });
-
-  const verses = "alpha bravo charlie delta\necho foxtrot golf hotel\nindia juliet kilo lima";
-
-  it("finds a later verse, however far into the lyrics the clip starts", () => {
-    expect(sungLyricWords(verses, ["india", "juliet", "kilo", "lima"])).toEqual(["india", "juliet", "kilo", "lima"]);
-  });
-
-  it("keeps the user's word when the listener skipped it", () => {
-    expect(sungLyricWords(verses, ["echo", "golf", "hotel"])).toEqual(["echo", "foxtrot", "golf", "hotel"]);
   });
 
   it("flags line openings for a run taken from the middle of the lyrics", () => {

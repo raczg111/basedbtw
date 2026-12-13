@@ -62,10 +62,10 @@ describe("lyrics on a model clock", () => {
     expect(cues.map((c) => c.text)).toEqual(["trick", "or", "treat", "smell"]);
     expect(cues.map((c) => c.start)).toEqual([1, 1.3, 1.5, 2.2]);
     expect(cues[0]!.end).toBeCloseTo(1.3, 5);
-    expect(cues[3]!.end).toBeCloseTo(10, 5);
+    expect(cues[3]!.end).toBeCloseTo(2.5, 5);
   });
 
-  it("survives an extra heard word and a skipped lyric word", () => {
+  it("survives an extra heard word and fills in a missed one", () => {
     const heard: TimedWord[] = [
       { word: "trick", start: 1, end: 1.2 },
       { word: "uh", start: 1.2, end: 1.35 },
@@ -81,7 +81,22 @@ describe("lyrics on a model clock", () => {
       { word: "trick", start: 1, end: 1.2 },
       { word: "treat", start: 1.5, end: 1.8 },
     ];
-    expect(alignLyricsToAsrWords("trick or treat", missing, 10).map((c) => c.text)).toEqual(["trick", "treat"]);
+    const filled = alignLyricsToAsrWords("trick or treat", missing, 10);
+    expect(filled.map((c) => c.text)).toEqual(["trick", "or", "treat"]);
+    expect(filled[1]!.start).toBeGreaterThan(1);
+    expect(filled[2]!.start).toBe(1.5);
+  });
+
+  it("finds a later verse of a whole pasted song and keeps the model's times", () => {
+    const lyrics = "a cold wind blows\nthe night is young\nwe run away from home";
+    const said = ["we", "run", "away", "from", "home"].map((word, i) => ({ word, start: 2 + i, end: 2.5 + i }));
+    const cues = alignLyricsToAsrWords(lyrics, said, 15);
+    expect(cues.map((c) => c.start)).toEqual([2, 3, 4, 5, 6]);
+    expect(cues[0]!.text).toBe("we");
+  });
+
+  it("reads Gemini's \"1.2s\" offsets", () => {
+    expect(readTimedWords({ words: [{ word: "hi", startOffset: "1.2s", endOffset: "1.5s" }] })).toEqual([{ word: "hi", start: 1.2, end: 1.5 }]);
   });
 
   it("never returns times outside the clip", () => {
