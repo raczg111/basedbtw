@@ -6,6 +6,7 @@ import { Slider } from "./ImageStretcher";
 import { deliverFile } from "./download";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { exportBratVideo, type ExportedFile } from "@/lib/media-export";
 import { alignBratLyrics } from "@/lib/bratify.functions";
 import {
@@ -28,8 +29,11 @@ import {
   contrastText,
   cueObjectAt,
   cuesToPopSegments,
+  fillGaps,
   flipBackground,
   holdCues,
+  typedCues,
+  type Keystroke,
   phraseCues,
   popAt,
   detectBeats,
@@ -114,6 +118,8 @@ export function Bratify() {
   const [pump, setPump] = useState(true);
   const [flip, setFlip] = useState(false);
   const [flipPerPhrase, setFlipPerPhrase] = useState(false);
+  const [typing, setTyping] = useState<{ keys: Keystroke[]; draft: string } | null>(null);
+  const [typed, setTyped] = useState<Keystroke[]>([]);
   const [nudge, setNudge] = useState(0);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -223,8 +229,15 @@ export function Bratify() {
   const shown = useMemo(() => {
     const words = normalizeCues(timed, clip);
     const grouped = byPhrase ? phraseCues(words, clipLyrics, build) : words;
-    return holdCues(grouped, forever ? Infinity : stay / 1000, clip);
-  }, [timed, clip, byPhrase, build, stay, forever, clipLyrics]);
+    const extra = typedCues(typing?.keys ?? typed, clip);
+    const held = holdCues(
+      grouped,
+      forever ? Infinity : stay / 1000,
+      clip,
+      extra.map((cue) => cue.start),
+    );
+    return fillGaps(held, extra);
+  }, [timed, clip, byPhrase, build, stay, forever, clipLyrics, typing?.keys, typed]);
   const segments = useMemo(
     () => cuesToPopSegments(shown, clip, flipPerPhrase),
     [shown, clip, flipPerPhrase],
@@ -233,11 +246,15 @@ export function Bratify() {
   const activeCue = cueObjectAt(shown, relative);
   const frameColour = flip
     ? flipBackground(
-        shown.filter((cue) => cue.start <= relative && !(flipPerPhrase && cue.joins)).length - 1,
+        shown.filter(
+          (cue) => cue.start <= relative && !(cue.joins && (flipPerPhrase || cue.still)),
+        ).length - 1,
       )
     : background;
-  const activeText = activeCue?.text ?? "";
-  const activeFull = activeCue?.full;
+  // While typing, the box itself is what shows wherever no synced word is.
+  const live = typing && (!activeCue || activeCue.still);
+  const activeText = live ? typing.draft : (activeCue?.text ?? "");
+  const activeFull = live ? undefined : activeCue?.full;
   // Eighths keep the preview repainting only while a word is actually hitting.
   const pop = pump && activeCue ? Math.round(popAt(activeCue, relative) * 8) / 8 : 0;
 
@@ -275,7 +292,13 @@ export function Bratify() {
     setReady(null);
     setProgress(0);
     setError("");
-  }, [source, lyrics, lrc, start, clip, aspect, background, blur, nudge, cues, byPhrase, build, stay, forever, pump, flip, flipPerPhrase]);
+  }, [source, lyrics, lrc, start, clip, aspect, background, blur, nudge, cues, byPhrase, build, stay, forever, pump, flip, flipPerPhrase, typed]);
+
+  // Typed text belongs to one stretch of one song.
+  useEffect(() => {
+    setTyped([]);
+    setTyping(null);
+  }, [source, start, clip]);
 
   useEffect(
     () => () => {
@@ -384,6 +407,38 @@ export function Bratify() {
     setCues(next);
     setAiUsed(false);
     setAiNote(`Timed by your taps: ${times.length} of ${words.length} words.`);
+  };
+
+  const startTyping = async () => {
+    const element = audio.current;
+    if (!element || !url) return;
+    element.currentTime = start;
+    element.playbackRate = slow ? 0.5 : 1;
+    setTyping({ keys: [], draft: "" });
+    await ensureGraph()?.ctx.resume();
+    await element.play();
+  };
+
+  const typeText = (text: string) => {
+    const element = audio.current;
+    if (!typing || !element) return;
+    const at = element.currentTime - start;
+    // Only keys pressed while the clip plays are recorded; after a rewind they overwrite.
+    const keys =
+      element.paused || at < 0 || at >= clip
+        ? typing.keys
+        : [...typing.keys.filter((key) => key.at < at), { at, text }];
+    setTyping({ keys, draft: text });
+  };
+
+  const finishTyping = (keep: boolean) => {
+    const element = audio.current;
+    if (element) {
+      element.pause();
+      element.playbackRate = 1;
+    }
+    if (keep && typing?.keys.length) setTyped(typing.keys);
+    setTyping(null);
   };
 
   const startTapping = async () => {
@@ -583,7 +638,7 @@ export function Bratify() {
   }, [sync, tap, source, clipLyrics, decoded, features, aiKeyValue, detect]);
 
   const save = async () => {
-    if (!source || !lyrics.trim() || !segments.length) return;
+    if (!source || !shown.length) return;
     const version = ++exportVersion.current;
     setBusy(true);
     setReady(null);
@@ -700,15 +755,24 @@ export function Bratify() {
           <Button
             variant="outline"
             onClick={() => void startTapping()}
-            disabled={!source || !clipLyrics.trim() || !decoded || busy || Boolean(tap)}
+            disabled={!source || !clipLyrics.trim() || !decoded || busy || Boolean(tap || typing)}
           >
             Tap to sync
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void startTyping()}
+            disabled={!source || !decoded || busy || Boolean(tap || typing)}
+          >
+            Type live
           </Button>
           <label className="flex items-center gap-1 text-xs text-muted-foreground">
             <input
               type="checkbox"
               checked={slow}
-              disabled={Boolean(tap)}
+              disabled={Boolean(tap || typing)}
               onChange={(event) => setSlow(event.target.checked)}
             />
             Half speed
@@ -895,6 +959,40 @@ export function Bratify() {
             {fmt(Math.max(0, Math.min(clip, time - start)))} / {fmt(clip)}
           </span>
         </div>
+        {typing && (
+          <div className="space-y-2 rounded-lg border border-primary bg-primary/10 p-3">
+            <Input
+              autoFocus
+              value={typing.draft}
+              onChange={(event) => typeText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") typeText("");
+              }}
+              className="h-12 text-lg"
+              aria-label="Type live onto the video"
+              placeholder="Type while the song plays…"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <p className="text-xs text-muted-foreground">
+              The video shows what is in the box, letter by letter. Press Enter to clear it. Synced
+              words take over while they are on screen.
+            </p>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => finishTyping(true)}>
+                Done
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => finishTyping(false)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
+        {!typing && typed.length > 0 && (
+          <Button size="sm" variant="ghost" onClick={() => setTyped([])}>
+            Remove typed text
+          </Button>
+        )}
         <Slider label="Blur" value={blur} set={setBlur} min={0} max={12} unit="px" />
         <p className="text-xs text-muted-foreground">
           The blurred text is the album-cover look; slide to 0 for crisp flashes.
@@ -1071,7 +1169,7 @@ export function Bratify() {
         <div className="flex flex-wrap items-center gap-3">
           <Button
             onClick={() => void save()}
-            disabled={!source || !lyrics.trim() || !segments.length || busy || analyzing}
+            disabled={!source || !shown.length || busy || analyzing || Boolean(typing)}
             className="font-bold"
           >
             {busy ? "Making brat video…" : "Make brat video"}

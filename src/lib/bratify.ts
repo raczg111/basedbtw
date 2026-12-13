@@ -12,6 +12,8 @@ export type BratCue = {
   full?: string;
   /** Adds to the phrase already on screen instead of starting a new one. */
   joins?: boolean;
+  /** Typed live: never pumps, and only a fresh text changes the colour. */
+  still?: boolean;
 };
 /** `pop` (0..1) is how hard the word is hitting in this frame: 1 on the attack, a lighter accent on the middle. */
 /** `index` counts the words or phrases shown so far (-1 before the first), so colours can alternate. */
@@ -63,10 +65,54 @@ export function phraseCues(words: BratCue[], lyrics: string, build = false): Bra
   });
 }
 
+/** What was in the box, `at` seconds into the clip. */
+export type Keystroke = { at: number; text: string };
+
+/** Every state of the text box becomes a cue that lasts until the next keystroke. */
+export function typedCues(keys: Keystroke[], length: number): BratCue[] {
+  const steps: Keystroke[] = [];
+  for (const key of keys) {
+    const last = steps.at(-1);
+    // Keys closer together than a video frame or two show as one change.
+    if (last && key.at - last.at < 0.05) last.text = key.text;
+    else steps.push({ ...key });
+  }
+  return steps.flatMap((step, i) => {
+    const text = step.text.trim();
+    const end = steps[i + 1]?.at ?? length;
+    if (!text || end <= step.at) return [];
+    return [{ text, start: step.at, end, still: true, joins: Boolean(steps[i - 1]?.text.trim()) }];
+  });
+}
+
+/** Add `extra` cues only where `cues` leaves the screen empty. */
+export function fillGaps(cues: BratCue[], extra: BratCue[]): BratCue[] {
+  const out = [...cues];
+  for (const e of extra) {
+    let from = e.start;
+    for (const c of cues) {
+      if (c.end <= from || c.start >= e.end) continue;
+      if (c.start > from) out.push({ ...e, start: from, end: c.start });
+      from = c.end;
+    }
+    if (from < e.end) out.push({ ...e, start: from, joins: e.joins === true && from === e.start });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
 /** Keep each cue up for `seconds` after it ends (Infinity: until the next one), never over the next. */
-export function holdCues(cues: BratCue[], seconds: number, length: number): BratCue[] {
+export function holdCues(
+  cues: BratCue[],
+  seconds: number,
+  length: number,
+  /** Times something else takes the screen, which also end a lingering word. */
+  stops: number[] = [],
+): BratCue[] {
   if (!seconds) return cues;
-  return cues.map((c, i) => ({ ...c, end: Math.min(cues[i + 1]?.start ?? length, c.end + seconds) }));
+  return cues.map((c, i) => {
+    const stop = Math.min(cues[i + 1]?.start ?? length, ...stops.filter((t) => t >= c.end));
+    return { ...c, end: Math.min(stop, c.end + seconds) };
+  });
 }
 
 /** Black on white, then white on black, and so on with every word or phrase. */
@@ -152,6 +198,7 @@ export function normalizeCues(cues: BratCue[], length: number): BratCue[] {
       ...(typeof c.mid === "number" ? { mid: Math.max(0, Math.min(length, c.mid)) } : {}),
       ...(c.full ? { full: c.full } : {}),
       ...(c.joins ? { joins: true } : {}),
+      ...(c.still ? { still: true } : {}),
     }))
     .filter((c) => c.text && c.end > c.start)
     .sort((a, b) => a.start - b.start);
@@ -592,9 +639,9 @@ const ATTACK = 0.08; // how long the hit at the start of a word lasts
 const ACCENT = 0.1; // how long the lighter accent on the middle of a long word lasts
 
 /** How hard a word hits at `age` seconds after it started: a sharp attack that dies away, and a softer pulse on the middle. */
-export function popAt(cue: Pick<BratCue, "start" | "end" | "mid">, time: number) {
+export function popAt(cue: Pick<BratCue, "start" | "end" | "mid" | "still">, time: number) {
   const age = time - cue.start;
-  if (age < 0 || time >= cue.end) return 0;
+  if (cue.still || age < 0 || time >= cue.end) return 0;
   const attack = Math.max(0, 1 - age / ATTACK);
   const long = cue.end - cue.start >= 0.5 && cue.mid !== undefined;
   const accent = long && cue.mid !== undefined && Math.abs(time - cue.mid) <= ACCENT / 2 ? 0.55 : 0;
@@ -625,8 +672,8 @@ export function cuesToPopSegments(
     if (c.start > t + 0.01) push("", c.start - t, 0);
     const dur = c.end - c.start;
     const attack = Math.min(ATTACK, dur * 0.4);
-    if (!(perPhrase && c.joins)) index++;
-    push(c.text, attack, 1, c.full);
+    if (!(c.joins && (perPhrase || c.still))) index++;
+    push(c.text, attack, c.still ? 0 : 1, c.full);
     if (
       dur >= 0.5 &&
       c.mid !== undefined &&

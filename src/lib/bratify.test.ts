@@ -391,6 +391,35 @@ describe("brat styles", () => {
     expect(cuesToPopSegments(cues, 2).find((s) => s.text === "so")?.full).toBe("so i");
   });
 
+  it("shows typed text letter by letter, only where no word is on screen", async () => {
+    const { typedCues, fillGaps, cuesToPopSegments } = await import("./bratify");
+    const keys = [
+      { at: 0, text: "h" },
+      { at: 0.5, text: "hi" },
+      { at: 2, text: "h" },
+      { at: 2.5, text: "" },
+      { at: 3, text: "yo" },
+    ];
+    const shown = fillGaps([word("sung", 1)], typedCues(keys, 4));
+    expect(shown.map((c) => [c.text, c.start, c.end])).toEqual([
+      ["h", 0, 0.5],
+      ["hi", 0.5, 1],
+      ["sung", 1, 1.3],
+      ["hi", 1.3, 2],
+      ["h", 2, 2.5],
+      ["yo", 3, 4],
+    ]);
+    const segments = cuesToPopSegments(shown, 4);
+    // Letters don't pump or change colour; the sung word and each fresh text do.
+    expect(segments.filter((s) => s.pop).map((s) => s.text)).toEqual(["sung"]);
+    expect(segments.map((s) => s.index).at(-1)).toBe(3);
+  });
+
+  it("ends a lingering word when typing starts", async () => {
+    const { holdCues } = await import("./bratify");
+    expect(holdCues([word("a", 0)], Infinity, 5, [2])[0]!.end).toBe(2);
+  });
+
   it("changes colour per word or per phrase while a phrase builds", async () => {
     const { phraseCues, cuesToPopSegments } = await import("./bratify");
     const cues = phraseCues([word("so", 0), word("i", 0.5), word("go", 1)], "so i\ngo", true);
