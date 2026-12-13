@@ -13,8 +13,7 @@ import {
   extractVocalFeatures,
   type VocalFeatures,
 } from "@/lib/bratify-align";
-import { queryFromFile, sameCut, searchSongs, type SongHit } from "@/lib/lyrics-search";
-import { downloadTrack, searchTracks, type Track } from "@/lib/audius";
+import { sameCut, type SongHit } from "@/lib/lyrics-search";
 import { agreesWithLrc, looksLikeLrc, lrcLyrics, lrcPriorFromAudio, lrcWindow, parseLrc, type Lrc } from "@/lib/lrc";
 import {
   BRAT_AI_RATE,
@@ -88,10 +87,6 @@ export function Bratify() {
   const aiCues = useRef<BratCue[]>([]);
   const audioCache = useRef<{ key: string; data: string } | null>(null);
 
-  const trackTicket = useRef(0);
-  /** True while the lyrics in the box were filled in for a searched song, so the next one may replace them. */
-  const autoLyrics = useRef(false);
-  const [foundLyrics, setFoundLyrics] = useState<SongHit | null>(null);
   const [source, setSource] = useState<File | null>(null);
   const [url, setUrl] = useState("");
   const [lyrics, setLyrics] = useState("");
@@ -299,7 +294,6 @@ export function Bratify() {
       element.pause();
       element.currentTime = 0;
     }
-    setFoundLyrics(null);
     setSource(file);
     setUrl(URL.createObjectURL(file));
     setDecoded(null);
@@ -322,31 +316,6 @@ export function Bratify() {
       .finally(() => {
         if (analysis.current === ticket) setAnalyzing(false);
       });
-  };
-
-  /** A searched song loads like an upload; its lyrics follow when a same-length match exists. */
-  const pickTrack = async (track: Track) => {
-    const mine = ++trackTicket.current;
-    const before = analysis.current;
-    const file = await downloadTrack(track);
-    // A newer pick or an upload made during the download wins.
-    if (trackTicket.current !== mine || analysis.current !== before) return;
-    if (autoLyrics.current) {
-      setLrc(null);
-      setLyrics("");
-      autoLyrics.current = false;
-    }
-    chooseSong(file);
-    const loaded = analysis.current;
-    // "Artist - Title" already names the artist; the uploader may be a label or a fan.
-    const artist = track.title.includes(" - ") ? "" : track.artist;
-    const query = `${artist} ${queryFromFile(`${track.title}.mp3`)}`.trim();
-    void searchSongs(query, track.duration)
-      .then((hits) => {
-        const hit = hits.find((found) => sameCut(found, track.duration));
-        if (hit && analysis.current === loaded) setFoundLyrics(hit);
-      })
-      .catch(() => {}); // Lyrics are a bonus: the lyrics search box is still there.
   };
 
   const toggle = async () => {
@@ -541,7 +510,6 @@ export function Bratify() {
   /** Line times are used only when the found song is the same length as the loaded file. */
   const pickSong = (hit: SongHit) => {
     aiAttempt.current = "";
-    autoLyrics.current = false;
     if (hit.synced && sameCut(hit, duration)) {
       importLrc(hit.synced);
       return;
@@ -551,18 +519,7 @@ export function Bratify() {
     setLyrics(hit.plain || hit.synced.replace(/^(\[[^\]]*\])+\s*/gm, ""));
   };
 
-  // Applied once the song is decoded, and never over lyrics the user already has.
-  useEffect(() => {
-    if (!foundLyrics || duration <= 0) return;
-    setFoundLyrics(null);
-    if (lyrics.trim()) return;
-    pickSong(foundLyrics);
-    autoLyrics.current = true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the match or song arrives
-  }, [foundLyrics, duration]);
-
   const editLyrics = (value: string) => {
-    autoLyrics.current = false;
     if (looksLikeLrc(value)) {
       importLrc(value);
       return;
@@ -646,14 +603,6 @@ export function Bratify() {
         Upload a song and its lyrics, pick a colour, and Bratify flashes short lowercase words when
         the singer hits them — the classic brat lyric video, timed to the vocal, not just the drums.
       </p>
-
-      <SongSearch
-        label="Search for a song"
-        placeholder="Search a song — no upload needed"
-        hint="Free full songs from Audius, mostly independent artists and remixes. Or drop your own file below."
-        find={searchTracks}
-        onPick={pickTrack}
-      />
 
       <DropZone
         accept="audio/*"
@@ -752,15 +701,7 @@ export function Bratify() {
             </div>
           </div>
         )}
-        <SongSearch
-          label="Search for a song's lyrics"
-          placeholder="Find your song's lyrics — title, artist…"
-          hint="Optional. Lyrics come from lrclib.net, a free community library."
-          initialQuery={queryFromFile(source?.name ?? "")}
-          find={(query) => searchSongs(query, duration)}
-          badge={(hit) => (sameCut(hit, duration) ? "matches your file" : "")}
-          onPick={pickSong}
-        />
+        <SongSearch fileName={source?.name ?? ""} songSeconds={duration} onPick={pickSong} />
         <Textarea
           value={lyrics}
           onChange={(event) => editLyrics(event.target.value)}

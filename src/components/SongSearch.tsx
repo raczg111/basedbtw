@@ -1,73 +1,51 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Loader2, Music2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { queryFromFile, sameCut, searchSongs, type SongHit } from "@/lib/lyrics-search";
 
-const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, "0")}`;
 
-type Hit = { id: string | number; title: string; artist: string; duration: number; art?: string };
-
-/** A search bar with a result list. Nothing is sent anywhere until the user presses Search. */
-export function SongSearch<T extends Hit>({
-  label,
-  placeholder,
-  hint,
-  initialQuery = "",
-  find,
-  badge,
+export function SongSearch({
+  fileName,
+  songSeconds,
   onPick,
 }: {
-  label: string;
-  placeholder: string;
-  hint: string;
-  initialQuery?: string;
-  find: (query: string) => Promise<T[]>;
-  badge?: (hit: T) => string;
-  onPick: (hit: T) => void | Promise<void>;
+  fileName: string;
+  songSeconds: number;
+  onPick: (hit: SongHit) => void;
 }) {
-  const [query, setQuery] = useState(initialQuery);
-  const [hits, setHits] = useState<T[]>([]);
-  const [busy, setBusy] = useState("");
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<SongHit[]>([]);
+  const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const ticket = useRef(0);
 
+  // The file name is only filled in; nothing is sent until the user searches.
   useEffect(() => {
     ticket.current += 1;
-    setQuery(initialQuery);
+    setQuery(queryFromFile(fileName));
     setHits([]);
     setNote("");
-    setBusy("");
-  }, [initialQuery]);
+    setBusy(false);
+  }, [fileName]);
 
   const search = async (event: FormEvent) => {
     event.preventDefault();
     if (!query.trim()) return;
     const mine = ++ticket.current;
-    setBusy("Searching…");
+    setBusy(true);
     setNote("");
     setHits([]);
     try {
-      const found = await find(query.trim());
+      const found = await searchSongs(query.trim(), songSeconds);
       if (ticket.current !== mine) return;
       setHits(found);
-      if (!found.length) setNote("Nothing found. Try the song title and artist.");
+      if (!found.length) setNote("No lyrics found. Try the song title and artist.");
     } catch {
-      if (ticket.current === mine) setNote("The search isn't reachable right now. Try again.");
+      if (ticket.current === mine)
+        setNote("The lyrics search isn't reachable. Paste the lyrics instead.");
     } finally {
-      if (ticket.current === mine) setBusy("");
-    }
-  };
-
-  const pick = async (hit: T) => {
-    const mine = ++ticket.current;
-    setHits([]);
-    setNote("");
-    setBusy("Loading…");
-    try {
-      await onPick(hit);
-    } catch {
-      setNote(`“${hit.title}” couldn't be loaded. Try another result.`);
-    } finally {
-      if (ticket.current === mine) setBusy("");
+      if (ticket.current === mine) setBusy(false);
     }
   };
 
@@ -83,13 +61,13 @@ export function SongSearch<T extends Hit>({
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={placeholder}
-          aria-label={label}
+          placeholder="Find your song's lyrics — title, artist…"
+          aria-label="Search for a song's lyrics"
           className="min-w-0 flex-1 bg-transparent py-1.5 text-sm outline-none"
         />
-        <Button type="submit" size="sm" className="rounded-full" disabled={!!busy || !query.trim()}>
+        <Button type="submit" size="sm" className="rounded-full" disabled={busy || !query.trim()}>
           {busy ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : null}
-          {busy || "Search"}
+          {busy ? "Searching…" : "Search"}
         </Button>
       </form>
       {hits.length > 0 && (
@@ -101,15 +79,14 @@ export function SongSearch<T extends Hit>({
             <li key={hit.id}>
               <button
                 type="button"
-                onClick={() => void pick(hit)}
+                onClick={() => {
+                  setHits([]);
+                  onPick(hit);
+                }}
                 className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-primary/10 focus-visible:bg-primary/10"
               >
-                <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-primary/15 text-primary">
-                  {hit.art ? (
-                    <img src={hit.art} alt="" className="size-full object-cover" loading="lazy" />
-                  ) : (
-                    <Music2 className="size-4" aria-hidden="true" />
-                  )}
+                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+                  <Music2 className="size-4" aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{hit.title}</span>
@@ -117,7 +94,9 @@ export function SongSearch<T extends Hit>({
                 </span>
                 <span className="flex shrink-0 flex-col items-end text-xs text-muted-foreground">
                   <span>{mmss(hit.duration)}</span>
-                  {badge && <span className="text-primary">{badge(hit)}</span>}
+                  {sameCut(hit, songSeconds) && (
+                    <span className="text-primary">matches your file</span>
+                  )}
                 </span>
               </button>
             </li>
@@ -125,7 +104,7 @@ export function SongSearch<T extends Hit>({
         </ul>
       )}
       <p className="text-xs text-muted-foreground" role="status">
-        {note || hint}
+        {note || "Optional. Lyrics come from lrclib.net, a free community library."}
       </p>
     </div>
   );
