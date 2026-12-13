@@ -59,6 +59,22 @@ describe("vocal feature extraction", () => {
     expect(features.voiced[0]!.start).toBeLessThan(1.1);
   });
 
+  it("hears someone who sings nearly the whole clip, loud and soft", () => {
+    // Syllables back to back for 10 s, swelling and fading: the quietest 30% is still singing.
+    const out = new Float32Array(12 * RATE);
+    for (let i = RATE; i < 11 * RATE; i++) {
+      const t = i / RATE;
+      const word = Math.floor(t / 0.3);
+      const level = [0.5, 0.45, 0.2, 0.5, 0.25][word % 5]!;
+      const f0 = 160 + (word % 4) * 30;
+      let v = 0;
+      for (let h = 1; h <= 9; h++) v += Math.sin(2 * Math.PI * f0 * h * t) / h;
+      out[i] = level * Math.min(1, (t - word * 0.3) / 0.02) * v;
+    }
+    const sung = extractVocalFeatures(out, RATE).voiced.reduce((sum, run) => sum + run.end - run.start, 0);
+    expect(sung).toBeGreaterThan(8.5);
+  });
+
   it("returns empty features for silence or nothing", () => {
     expect(extractVocalFeatures(new Float32Array(), RATE).onsets).toEqual([]);
     expect(extractVocalFeatures(new Float32Array(RATE * 3), RATE).onsets.length).toBe(0);
@@ -115,6 +131,12 @@ describe("drift-correcting alignment", () => {
     const result = alignWords("one two three four five six seven eight nine ten eleven twelve", features, 11);
     expect(result.source).toBe("voice");
     expect(result.cues.length).toBe(12);
+  });
+
+  it("never crams a whole line into a short blip of voice", () => {
+    const features = { hop: 0.01, frames: 1200, energy: new Float32Array(1200), flux: new Float32Array(1200), onsets: [], scale: 1, gate: 0.4, voiced: [{ start: 1, end: 1.4 }, { start: 3, end: 11 }] };
+    const { cues } = alignWords("one two three four\nfive six seven eight", features, 12);
+    expect(cues[3]!.start).toBeGreaterThan(3);
   });
 
   it("uses a transcript-only AI answer as words, timing them from the voice", () => {

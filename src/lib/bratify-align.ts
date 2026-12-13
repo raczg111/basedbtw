@@ -16,6 +16,7 @@ const FFT_SIZE = 1024;
 const HOP = 160; // 10 ms
 const LOW_HZ = 150;
 const HIGH_HZ = 4800;
+const MAX_GATE = 0.45;
 
 export type Onset = { time: number; strength: number; /** Seconds of silence right before this attack (0 when it is mid-phrase). */ rest: number };
 
@@ -256,7 +257,8 @@ export function extractVocalFeatures(samples: Float32Array, rate: number): Vocal
 
   // Gate first: it decides which attacks count.
   const floor = percentile(energy, 0.3);
-  const gate = Math.max(floor * 1.7, 0.16);
+  // Capped: when someone sings nearly nonstop the "floor" is singing too, and only shouts would pass.
+  const gate = Math.min(MAX_GATE, Math.max(floor * 1.7, 0.16));
   // 5. Pick attacks: local maxima over an adaptive threshold, strongest wins inside 60 ms.
   const hop = HOP / FEATURE_RATE;
   const radius = Math.round(0.5 / hop);
@@ -410,6 +412,18 @@ export function linePrior(lyrics: string, texts: string[], features: VocalFeatur
     shares[biggest] = (shares[biggest] ?? 1) - 1;
     left++;
   }
+
+  // Lines are shared out by count, so check the time fits: a short blip of voice must not get a
+  // whole line while a long run gets one too. If it does, spread the words evenly instead.
+  const weigh = (list: string[]) => list.reduce((sum, word) => sum + syllables(word), 0);
+  const perSyllable = phrases.reduce((sum, p) => sum + p.end - p.start, 0) / weigh(texts);
+  let at = 0;
+  const uneven = groups.some((group, g) => {
+    const own = phrases.slice(at, (at += shares[g] ?? 1));
+    const ratio = own.reduce((sum, p) => sum + p.end - p.start, 0) / (weigh(group) * perSyllable);
+    return ratio < 0.5 || ratio > 2;
+  });
+  if (uneven) return voicedPrior(texts, features, length);
 
   const times: number[] = [];
   let cursor = 0;
