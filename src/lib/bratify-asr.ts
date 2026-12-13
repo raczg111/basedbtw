@@ -167,8 +167,8 @@ export function alignLyricsToAsrWords(
   placed.forEach((item, k) => {
     const start = Math.max(0, Math.min(clipLength, item.start));
     const next = placed[k + 1]?.start;
-    // Stay on screen until the next word, unless the singer really stopped.
-    const stop = next !== undefined && next - item.end < 0.35 ? next : item.end;
+    // Models end words early, so hold each one until the next; only a real break blanks the screen.
+    const stop = next !== undefined && next - item.end < 2 ? next : item.end + 0.5;
     const end = Math.min(clipLength, Math.max(start + 0.06, stop));
     if (end > start) cues.push({ text: item.text, start, end });
   });

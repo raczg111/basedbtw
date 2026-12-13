@@ -221,6 +221,18 @@ describe("Bratify", () => {
     expect(screen.getByText("Timed by your taps: 2 of 2 words.")).toBeInTheDocument();
   });
 
+  it("fills the lyrics from a searched song", async () => {
+    alignBratLyrics.mockResolvedValue({ ai: false, cues: [] });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([
+      { id: 1, trackName: "Found", artistName: "Band", duration: 200, plainLyrics: "la la", syncedLyrics: "" },
+    ]))));
+    render(<Bratify />);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "found band" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Found/ }));
+    expect(screen.getByRole("textbox", { name: "Lyrics" })).toHaveValue("la la");
+  });
+
   it("imports an LRC pasted into the lyrics box and only uses the lines inside the clip", async () => {
     alignBratLyrics.mockResolvedValue({ ai: false, cues: [] });
     const { container } = render(<Bratify />);

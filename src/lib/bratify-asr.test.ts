@@ -62,7 +62,7 @@ describe("lyrics on a model clock", () => {
     expect(cues.map((c) => c.text)).toEqual(["trick", "or", "treat", "smell"]);
     expect(cues.map((c) => c.start)).toEqual([1, 1.3, 1.5, 2.2]);
     expect(cues[0]!.end).toBeCloseTo(1.3, 5);
-    expect(cues[3]!.end).toBeCloseTo(2.5, 5);
+    expect(cues[3]!.end).toBeCloseTo(3, 5);
   });
 
   it("survives an extra heard word and fills in a missed one", () => {
@@ -93,6 +93,13 @@ describe("lyrics on a model clock", () => {
     const cues = alignLyricsToAsrWords(lyrics, said, 15);
     expect(cues.map((c) => c.start)).toEqual([2, 3, 4, 5, 6]);
     expect(cues[0]!.text).toBe("we");
+  });
+
+  it("never blanks the screen in a short pause between words", () => {
+    const said = [{ word: "one", start: 1, end: 1.1 }, { word: "two", start: 2.5, end: 2.6 }, { word: "three", start: 8, end: 8.2 }];
+    const cues = alignLyricsToAsrWords("one two three", said, 10);
+    expect(cues[0]!.end).toBe(2.5);
+    expect(cues[1]!.end).toBeCloseTo(3.1, 5);
   });
 
   it("reads Gemini's \"1.2s\" offsets", () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, FileText, Pause, Play, Sparkles, X } from "lucide-react";
 import { DropZone } from "./DropZone";
+import { SongSearch } from "./SongSearch";
 import { Slider } from "./ImageStretcher";
 import { deliverFile } from "./download";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import {
   extractVocalFeatures,
   type VocalFeatures,
 } from "@/lib/bratify-align";
+import { sameCut, type SongHit } from "@/lib/lyrics-search";
 import { agreesWithLrc, looksLikeLrc, lrcLyrics, lrcPriorFromAudio, lrcWindow, parseLrc, type Lrc } from "@/lib/lrc";
 import {
   BRAT_AI_RATE,
@@ -505,6 +507,18 @@ export function Bratify() {
     }
   };
 
+  /** Line times are used only when the found song is the same length as the loaded file. */
+  const pickSong = (hit: SongHit) => {
+    aiAttempt.current = "";
+    if (hit.synced && sameCut(hit, duration)) {
+      importLrc(hit.synced);
+      return;
+    }
+    setLrc(null);
+    setLrcNote("");
+    setLyrics(hit.plain || hit.synced.replace(/^(\[[^\]]*\])+\s*/gm, ""));
+  };
+
   const editLyrics = (value: string) => {
     if (looksLikeLrc(value)) {
       importLrc(value);
@@ -687,6 +701,7 @@ export function Bratify() {
             </div>
           </div>
         )}
+        <SongSearch fileName={source?.name ?? ""} songSeconds={duration} onPick={pickSong} />
         <Textarea
           value={lyrics}
           onChange={(event) => editLyrics(event.target.value)}
