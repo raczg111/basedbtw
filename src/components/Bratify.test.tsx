@@ -188,6 +188,18 @@ describe("Bratify", () => {
     );
   });
 
+  it("never swaps the user's lyrics for a transcript that doesn't match them", async () => {
+    alignBratLyrics.mockResolvedValue({ ai: true, heard: true, timed: false, cues: [], words: ["banana", "phone"] });
+    const { container } = render(<Bratify />);
+    uploadSong(container);
+    await waitFor(() => expect(screen.getByText(/word hits|No vocals found/)).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("textbox", { name: "Lyrics" }), {
+      target: { value: "one two" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "AI align" }));
+    await waitFor(() => expect(screen.getByText(/didn't match your lyrics/)).toBeInTheDocument());
+  });
+
   it("imports an LRC pasted into the lyrics box and only uses the lines inside the clip", async () => {
     alignBratLyrics.mockResolvedValue({ ai: false, cues: [] });
     const { container } = render(<Bratify />);

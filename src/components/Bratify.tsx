@@ -375,9 +375,19 @@ export function Bratify() {
           // A transcript-only answer has no clock. Keep only the words it heard, mapped back onto
           // the user's lyrics, and let the audio decide when each one lands. When a model clock
           // does exist it is used as a prior and corrected, never trusted outright.
-          const timed = result.timed !== false && result.cues.length > 0;
           const clean = sungLyricWords(clipLyrics, heard);
-          const texts = clean.length ? clean : heard;
+          // A model clock that lost some of the sung words would drop them from the video.
+          const timed = result.timed !== false && result.cues.length > 0 && result.cues.length >= clean.length;
+          if (!timed && (lrcRef.current || !clean.length)) {
+            setAiUsed(false);
+            setAiNote(
+              lrcRef.current
+                ? "AI heard the singer; your LRC already times these words, so it stays."
+                : "What AI heard didn't match your lyrics, so the voice-band timing stays on.",
+            );
+            return;
+          }
+          const texts = clean;
           const prior: BratCue[] = timed ? result.cues : texts.map((text) => ({ text, start: 0, end: 0 }));
           const flags = lineStartFlags(clipLyrics, prior.map((cue) => cue.text));
           const deep = features?.frames ? alignWords(clipLyrics, features, clip, prior, "ai", flags, timed) : null;

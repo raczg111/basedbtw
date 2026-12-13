@@ -498,6 +498,9 @@ export function lineStartFlags(lyrics: string, texts: string[], provided: boolea
   const words: string[] = [];
   const opens: boolean[] = [];
   for (const line of lines) line.forEach((w, i) => { words.push(w); opens.push(i === 0); });
+  // An unbroken run of the lyrics is located whole, so an earlier repeat of its first word can't mislead.
+  const at = words.findIndex((_, i) => texts.every((text, j) => words[i + j] === text));
+  if (at >= 0) return texts.map((_, j) => Boolean(opens[at + j]));
   let cursor = 0;
   for (const text of texts) {
     let k = cursor;
@@ -510,30 +513,46 @@ export function lineStartFlags(lyrics: string, texts: string[], provided: boolea
 }
 
 /**
- * Maps the words a speech model heard back onto the user's own lyric words, in order, so the
- * video shows the lyrics as typed rather than the model's spelling. Returns nothing when the
- * match is too poor to trust, so the caller can show what was actually heard instead.
+ * Finds the stretch of the user's lyrics that a speech model heard, so the video shows the words
+ * as typed. The listener only says WHERE in the lyrics the clip is: every word inside that
+ * stretch is kept, including ones it missed or garbled. Returns nothing when the match is too
+ * poor to trust.
  */
 export function sungLyricWords(lyrics: string, heard: string[]): string[] {
   const all = lyricWords(lyrics);
-  if (!all.length || !heard.length) return [];
   const norm = (word: string) => word.toLowerCase().replace(/[^a-z0-9']/g, "");
-  const matched: string[] = [];
-  let cursor = 0;
-  for (const text of heard) {
-    const target = norm(text);
-    if (!target) continue;
-    for (let k = cursor; k < Math.min(all.length, cursor + 6); k++) {
-      const word = all[k] ?? "";
-      const candidate = norm(word);
-      if (candidate && closeWord(candidate, target)) {
-        matched.push(word);
-        cursor = k + 1;
-        break;
-      }
-    }
-  }
-  return matched.length >= Math.max(Math.min(2, heard.length), Math.ceil(heard.length * 0.6)) ? matched : [];
+  const said = heard.map(norm).filter(Boolean);
+  if (!all.length || !said.length) return [];
+
+  // Local alignment (Smith-Waterman): the best run anywhere in the lyrics, not just near the top.
+  type Cell = { score: number; first: number; hits: number };
+  const none: Cell = { score: 0, first: -1, hits: 0 };
+  let row: Cell[] = said.map(() => none);
+  let best = { ...none, last: -1 };
+  all.forEach((word, i) => {
+    const lyric = norm(word);
+    const next: Cell[] = [];
+    said.forEach((target, j) => {
+      const hit = Boolean(lyric) && closeWord(lyric, target);
+      const diagonal = row[j - 1] ?? none;
+      let cell: Cell = {
+        score: diagonal.score + (hit ? 2 : -1),
+        first: diagonal.first < 0 ? i : diagonal.first,
+        hits: diagonal.hits + (hit ? 1 : 0),
+      };
+      for (const from of [row[j] ?? none, next[j - 1] ?? none])
+        if (from.score - 1 > cell.score) cell = { ...from, score: from.score - 1 };
+      if (cell.score <= 0) cell = none;
+      next.push(cell);
+      if (cell.score > best.score) best = { ...cell, last: i };
+    });
+    row = next;
+  });
+  if (best.hits < Math.max(Math.min(2, said.length), Math.ceil(said.length * 0.6))) return [];
+  // One stray word at either end of the lyrics is a mishearing, not the edge of the clip.
+  const first = best.first === 1 ? 0 : best.first;
+  const last = best.last === all.length - 2 ? all.length - 1 : best.last;
+  return all.slice(first, last + 1);
 }
 
 /** Whether a heard spelling is close enough to a lyric word: exact, a prefix, or one typo. */
@@ -789,7 +808,7 @@ export function alignWords(
       guess: priorTimed ? prior.map((c) => c.start) : linePrior(lyrics, texts, features, length),
     });
   }
-  if (words.length) attempts.push({ source: "voice", texts: words, guess: linePrior(lyrics, words, features, length) });
+  if (words.length && (priorTimed || !prior.length)) attempts.push({ source: "voice", texts: words, guess: linePrior(lyrics, words, features, length) });
   if (!attempts.length || !features.frames) return { cues: [], source: "voice", drift: 0, confidence: 0 };
 
   let winner: { source: PriorSource; texts: string[]; guess: number[]; path: Path } | null = null;

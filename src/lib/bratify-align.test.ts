@@ -169,4 +169,18 @@ describe("lyrics helpers", () => {
     // Nothing recognisable: keep the heard words instead of inventing lyric words.
     expect(sungLyricWords(lyrics, ["banana", "phone", "tree"])).toEqual([]);
   });
+
+  const verses = "alpha bravo charlie delta\necho foxtrot golf hotel\nindia juliet kilo lima";
+
+  it("finds a later verse, however far into the lyrics the clip starts", () => {
+    expect(sungLyricWords(verses, ["india", "juliet", "kilo", "lima"])).toEqual(["india", "juliet", "kilo", "lima"]);
+  });
+
+  it("keeps the user's word when the listener skipped it", () => {
+    expect(sungLyricWords(verses, ["echo", "golf", "hotel"])).toEqual(["echo", "foxtrot", "golf", "hotel"]);
+  });
+
+  it("flags line openings for a run taken from the middle of the lyrics", () => {
+    expect(lineStartFlags("run to me\nstay\nme and you", ["me", "and", "you"])).toEqual([true, false, false]);
+  });
 });
