@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { Blend, ImageIcon, MicVocal, Music2 } from "lucide-react";
 import { Bratify } from "@/components/Bratify";
 import { ImageStretcher } from "@/components/ImageStretcher";
 import { Mashup } from "@/components/Mashup";
@@ -28,8 +29,36 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
+const TOOLS = {
+  image: {
+    label: "Image",
+    Icon: ImageIcon,
+    title: "Stretch it",
+    line: "Pull any picture or video wider or taller, then save it at full resolution.",
+  },
+  song: {
+    label: "Song",
+    Icon: Music2,
+    title: "Bend the song",
+    line: "Change speed and pitch, boost the bass, add distortion, and keep the take.",
+  },
+  mashup: {
+    label: "Mashup",
+    Icon: Blend,
+    title: "Mash it up",
+    line: "Put your song on your video and line them up on a timeline.",
+  },
+  bratify: {
+    label: "Bratify",
+    Icon: MicVocal,
+    title: "Make it brat",
+    line: "Flash every word the moment it is sung, then export the video.",
+  },
+} as const;
+type Tool = keyof typeof TOOLS;
+
 function Index() {
-  const [tab, setTab] = useState<"image" | "song" | "mashup" | "bratify">("image");
+  const [tab, setTab] = useState<Tool>("image");
   const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
   const [pill, setPill] = useState({ x: 0, w: 0 });
   useEffect(() => {
@@ -38,14 +67,20 @@ function Index() {
       if (b) setPill({ x: b.offsetLeft, w: b.offsetWidth });
     };
     measure();
+    // The web font lands after first paint and changes button widths.
+    void document.fonts?.ready.then(measure);
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, [tab]);
   return (
-    <main className="studio-content mx-auto max-w-4xl px-4 py-10">
-      <h1 className="text-4xl font-black">Basedbtw</h1>
+    <main className="studio-content mx-auto max-w-4xl px-4 pb-16 pt-10 sm:pt-16">
+      {/* Keyed so the headline replays when the tool changes. */}
+      <div key={tab} className="hero">
+        <h1>{TOOLS[tab].title}</h1>
+        <p>{TOOLS[tab].line}</p>
+      </div>
       <nav
-        className="tab-nav relative mt-6 mb-8 inline-flex flex-wrap gap-1 rounded-lg border border-border bg-card p-1"
+        className="tab-nav relative mb-8 mt-8 grid grid-cols-4 gap-1 rounded-full p-1 sm:inline-grid"
         aria-label="Studio tools"
       >
         <span
@@ -53,20 +88,24 @@ function Index() {
           aria-hidden="true"
           style={{ width: pill.w, transform: `translateX(${pill.x}px)`, opacity: pill.w ? 1 : 0 }}
         />
-        {(["image", "song", "mashup", "bratify"] as const).map((t) => (
-          <Button
-            key={t}
-            ref={(el) => {
-              buttons.current[t] = el;
-            }}
-            onClick={() => setTab(t)}
-            aria-pressed={tab === t}
-            variant="ghost"
-            className="tab-button relative z-10 px-6 font-bold"
-          >
-            {t.toUpperCase()}
-          </Button>
-        ))}
+        {(Object.keys(TOOLS) as Tool[]).map((t) => {
+          const { label, Icon } = TOOLS[t];
+          return (
+            <Button
+              key={t}
+              ref={(el) => {
+                buttons.current[t] = el;
+              }}
+              onClick={() => setTab(t)}
+              aria-pressed={tab === t}
+              variant="ghost"
+              className="tab-button relative z-10 h-10 rounded-full px-2 font-semibold sm:px-6"
+            >
+              <Icon className="hidden sm:block" />
+              {label}
+            </Button>
+          );
+        })}
       </nav>
       <div className="tab-panel" hidden={tab !== "image"}>
         <ImageStretcher />

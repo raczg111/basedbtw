@@ -599,11 +599,6 @@ export function Bratify() {
 
   return (
     <div className="space-y-6">
-      <p className="text-sm text-muted-foreground">
-        Upload a song and its lyrics, pick a colour, and Bratify flashes short lowercase words when
-        the singer hits them — the classic brat lyric video, timed to the vocal, not just the drums.
-      </p>
-
       <DropZone
         accept="audio/*"
         label={
