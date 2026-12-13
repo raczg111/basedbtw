@@ -4,7 +4,15 @@ export type BratLength = (typeof BRAT_LENGTHS)[number];
 
 /** `mid` is the loudest part of the word (the vowel), between `start` and `end`. */
 /** `full` is the whole phrase while it is still building up, so the layout doesn't jump. */
-export type BratCue = { text: string; start: number; end: number; mid?: number; full?: string };
+export type BratCue = {
+  text: string;
+  start: number;
+  end: number;
+  mid?: number;
+  full?: string;
+  /** Adds to the phrase already on screen instead of starting a new one. */
+  joins?: boolean;
+};
 /** `pop` (0..1) is how hard the word is hitting in this frame: 1 on the attack, a lighter accent on the middle. */
 /** `index` counts the words or phrases shown so far (-1 before the first), so colours can alternate. */
 export type BratSegment = {
@@ -49,6 +57,7 @@ export function phraseCues(words: BratCue[], lyrics: string, build = false): Bra
       ...c,
       text: texts.slice(0, i + 1).join(" "),
       full,
+      joins: i > 0,
       end: group[i + 1]?.start ?? c.end,
     }));
   });
@@ -142,6 +151,7 @@ export function normalizeCues(cues: BratCue[], length: number): BratCue[] {
       end: Math.max(0, Math.min(length, c.end)),
       ...(typeof c.mid === "number" ? { mid: Math.max(0, Math.min(length, c.mid)) } : {}),
       ...(c.full ? { full: c.full } : {}),
+      ...(c.joins ? { joins: true } : {}),
     }))
     .filter((c) => c.text && c.end > c.start)
     .sort((a, b) => a.start - b.start);
@@ -595,7 +605,12 @@ export function popAt(cue: Pick<BratCue, "start" | "end" | "mid">, time: number)
  * Like `cuesToSegments`, but each word is cut into its start (the hit), its middle (an accent on long
  * words) and its end (settled), so the video shows the same pulse as the preview.
  */
-export function cuesToPopSegments(cues: BratCue[], length: number): BratSegment[] {
+export function cuesToPopSegments(
+  cues: BratCue[],
+  length: number,
+  /** Count a building phrase once, so colours change per phrase rather than per word. */
+  perPhrase = false,
+): BratSegment[] {
   const out: BratSegment[] = [];
   let index = -1;
   const push = (text: string, duration: number, pop: number, full?: string) => {
@@ -610,7 +625,7 @@ export function cuesToPopSegments(cues: BratCue[], length: number): BratSegment[
     if (c.start > t + 0.01) push("", c.start - t, 0);
     const dur = c.end - c.start;
     const attack = Math.min(ATTACK, dur * 0.4);
-    index++;
+    if (!(perPhrase && c.joins)) index++;
     push(c.text, attack, 1, c.full);
     if (
       dur >= 0.5 &&

@@ -391,6 +391,16 @@ describe("brat styles", () => {
     expect(cuesToPopSegments(cues, 2).find((s) => s.text === "so")?.full).toBe("so i");
   });
 
+  it("changes colour per word or per phrase while a phrase builds", async () => {
+    const { phraseCues, cuesToPopSegments } = await import("./bratify");
+    const cues = phraseCues([word("so", 0), word("i", 0.5), word("go", 1)], "so i\ngo", true);
+    const indexes = (perPhrase: boolean) => [
+      ...new Set(cuesToPopSegments(cues, 1.3, perPhrase).map((s) => `${s.text}:${s.index}`)),
+    ];
+    expect(indexes(false)).toEqual(["so:0", "so i:1", ":1", "go:2"]);
+    expect(indexes(true)).toEqual(["so:0", "so i:0", ":0", "go:1"]);
+  });
+
   it("holds words longer without ever covering the next one", async () => {
     const { holdCues } = await import("./bratify");
     const ends = (seconds: number) =>

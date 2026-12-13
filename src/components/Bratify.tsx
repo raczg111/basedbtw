@@ -113,6 +113,7 @@ export function Bratify() {
   const [byPhrase, setByPhrase] = useState(false);
   const [pump, setPump] = useState(true);
   const [flip, setFlip] = useState(false);
+  const [flipPerPhrase, setFlipPerPhrase] = useState(false);
   const [nudge, setNudge] = useState(0);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -224,11 +225,16 @@ export function Bratify() {
     const grouped = byPhrase ? phraseCues(words, clipLyrics, build) : words;
     return holdCues(grouped, forever ? Infinity : stay / 1000, clip);
   }, [timed, clip, byPhrase, build, stay, forever, clipLyrics]);
-  const segments = useMemo(() => cuesToPopSegments(shown, clip), [shown, clip]);
+  const segments = useMemo(
+    () => cuesToPopSegments(shown, clip, flipPerPhrase),
+    [shown, clip, flipPerPhrase],
+  );
   const relative = Math.max(0, Math.min(clip, time - start));
   const activeCue = cueObjectAt(shown, relative);
   const frameColour = flip
-    ? flipBackground(shown.filter((cue) => cue.start <= relative).length - 1)
+    ? flipBackground(
+        shown.filter((cue) => cue.start <= relative && !(flipPerPhrase && cue.joins)).length - 1,
+      )
     : background;
   const activeText = activeCue?.text ?? "";
   const activeFull = activeCue?.full;
@@ -269,7 +275,7 @@ export function Bratify() {
     setReady(null);
     setProgress(0);
     setError("");
-  }, [source, lyrics, lrc, start, clip, aspect, background, blur, nudge, cues, byPhrase, build, stay, forever, pump, flip]);
+  }, [source, lyrics, lrc, start, clip, aspect, background, blur, nudge, cues, byPhrase, build, stay, forever, pump, flip, flipPerPhrase]);
 
   useEffect(
     () => () => {
@@ -972,6 +978,21 @@ export function Bratify() {
             <input type="checkbox" checked={flip} onChange={(e) => setFlip(e.target.checked)} />
             Flip white and black on each change
           </label>
+          {flip && byPhrase && build && (
+            <div className="mb-2 flex flex-wrap gap-2" role="group" aria-label="When colours flip">
+              {[false, true].map((value) => (
+                <button
+                  key={String(value)}
+                  type="button"
+                  onClick={() => setFlipPerPhrase(value)}
+                  aria-pressed={flipPerPhrase === value}
+                  className={`rounded-md border px-4 py-2 text-sm ${flipPerPhrase === value ? "border-primary bg-primary/15 text-primary" : "border-border"}`}
+                >
+                  {value ? "Flip on each new phrase" : "Flip on each new word"}
+                </button>
+              ))}
+            </div>
+          )}
           {flip && (
             <p className="text-xs text-muted-foreground">
               This replaces the background colour and flashes fast. Skip it if flashing bothers you
