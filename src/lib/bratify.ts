@@ -5,7 +5,42 @@ export type BratLength = (typeof BRAT_LENGTHS)[number];
 /** `mid` is the loudest part of the word (the vowel), between `start` and `end`. */
 export type BratCue = { text: string; start: number; end: number; mid?: number };
 /** `pop` (0..1) is how hard the word is hitting in this frame: 1 on the attack, a lighter accent on the middle. */
-export type BratSegment = { text: string; duration: number; pop?: number };
+/** `index` counts the words or phrases shown so far (-1 before the first), so colours can alternate. */
+export type BratSegment = { text: string; duration: number; pop?: number; index?: number };
+
+const PHRASE_WORDS = 6;
+const PHRASE_PAUSE = 2;
+
+/** Group word cues into one cue per phrase: a lyric line, cut early at a long pause or after six words. */
+export function phraseCues(words: BratCue[], lyrics: string): BratCue[] {
+  const typed = lyrics.split("\n").flatMap((line) => {
+    const parts = lyricWords(line);
+    return parts.map((text, i) => ({ text, lineEnd: i === parts.length - 1 }));
+  });
+  const out: BratCue[] = [];
+  let next = 0,
+    count = 0,
+    closed = true;
+  for (const cue of words) {
+    const last = out[out.length - 1];
+    if (!last || closed || count >= PHRASE_WORDS || cue.start - last.end >= PHRASE_PAUSE) {
+      out.push({ text: cue.text, start: cue.start, end: cue.end });
+      count = 1;
+    } else {
+      last.text += ` ${cue.text}`;
+      last.end = cue.end;
+      count++;
+    }
+    // Look only a few words ahead, so one word the timing skipped doesn't lose the line breaks.
+    const found = typed.findIndex((w, i) => i >= next && i < next + 4 && w.text === cue.text);
+    closed = typed[found]?.lineEnd ?? false;
+    if (found >= 0) next = found + 1;
+  }
+  return out;
+}
+
+/** Black on white, then white on black, and so on with every word or phrase. */
+export const flipBackground = (index: number) => (index > 0 && index % 2 ? "#000000" : "#FFFFFF");
 
 export const clipLength = (duration: number) => Math.min(BRAT_MAX_SECONDS, Math.max(0, duration));
 export const clipStartMax = (duration: number, length: number) => Math.max(0, duration - length);
@@ -534,17 +569,20 @@ export function popAt(cue: Pick<BratCue, "start" | "end" | "mid">, time: number)
  */
 export function cuesToPopSegments(cues: BratCue[], length: number): BratSegment[] {
   const out: BratSegment[] = [];
+  let index = -1;
   const push = (text: string, duration: number, pop: number) => {
     if (duration < 0.012) return;
     const last = out[out.length - 1];
-    if (last && last.text === text && (last.pop ?? 0) === pop) last.duration += duration;
-    else out.push({ text, duration, pop });
+    if (last && last.text === text && last.index === index && (last.pop ?? 0) === pop)
+      last.duration += duration;
+    else out.push({ text, duration, pop, index });
   };
   let t = 0;
   for (const c of normalizeCues(cues, length)) {
     if (c.start > t + 0.01) push("", c.start - t, 0);
     const dur = c.end - c.start;
     const attack = Math.min(ATTACK, dur * 0.4);
+    index++;
     push(c.text, attack, 1);
     if (
       dur >= 0.5 &&

@@ -28,6 +28,8 @@ import {
   contrastText,
   cueObjectAt,
   cuesToPopSegments,
+  flipBackground,
+  phraseCues,
   popAt,
   detectBeats,
   fallbackCues,
@@ -104,6 +106,9 @@ export function Bratify() {
   const [aspect, setAspect] = useState<BratAspect>("square");
   const [background, setBackground] = useState<string>(BRAT_PALETTE[0].background);
   const [blur, setBlur] = useState(2);
+  const [byPhrase, setByPhrase] = useState(false);
+  const [pump, setPump] = useState(true);
+  const [flip, setFlip] = useState(false);
   const [nudge, setNudge] = useState(0);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -202,12 +207,19 @@ export function Bratify() {
   }, [sync, aiKeyValue]);
 
   const timed = useMemo(() => shiftCues(cues, nudge), [cues, nudge]);
-  const segments = useMemo(() => cuesToPopSegments(timed, clip), [timed, clip]);
+  const shown = useMemo(() => {
+    const words = normalizeCues(timed, clip);
+    return byPhrase ? phraseCues(words, clipLyrics) : words;
+  }, [timed, clip, byPhrase, clipLyrics]);
+  const segments = useMemo(() => cuesToPopSegments(shown, clip), [shown, clip]);
   const relative = Math.max(0, Math.min(clip, time - start));
-  const activeCue = cueObjectAt(timed, relative);
+  const activeCue = cueObjectAt(shown, relative);
+  const frameColour = flip
+    ? flipBackground(shown.filter((cue) => cue.start <= relative).length - 1)
+    : background;
   const activeText = activeCue?.text ?? "";
   // Eighths keep the preview repainting only while a word is actually hitting.
-  const pop = activeCue ? Math.round(popAt(activeCue, relative) * 8) / 8 : 0;
+  const pop = pump && activeCue ? Math.round(popAt(activeCue, relative) * 8) / 8 : 0;
 
   useEffect(() => {
     if (start <= maxStart) return;
@@ -229,20 +241,20 @@ export function Bratify() {
     if (!canvas || !ctx) return;
     paintBratFrame(ctx, {
       text: activeText,
-      background,
+      background: frameColour,
       width: canvas.width,
       height: canvas.height,
       blur,
       pop,
     });
-  }, [activeText, pop, background, blur, size]);
+  }, [activeText, pop, frameColour, blur, size]);
 
   useEffect(() => {
     exportVersion.current += 1;
     setReady(null);
     setProgress(0);
     setError("");
-  }, [source, lyrics, lrc, start, clip, aspect, background, blur, nudge, cues]);
+  }, [source, lyrics, lrc, start, clip, aspect, background, blur, nudge, cues, byPhrase, pump, flip]);
 
   useEffect(
     () => () => {
@@ -557,7 +569,14 @@ export function Bratify() {
       for (let i = 0; i < segments.length; i++) {
         const segment = segments[i];
         if (!segment) continue;
-        paintBratFrame(ctx, { text: segment.text, background, width, height, blur, pop: segment.pop ?? 0 });
+        paintBratFrame(ctx, {
+          text: segment.text,
+          background: flip ? flipBackground(segment.index ?? 0) : background,
+          width,
+          height,
+          blur,
+          pop: pump ? (segment.pop ?? 0) : 0,
+        });
         const png = await new Promise<Blob>((resolve, reject) => {
           canvas.toBlob(
             (blob) =>
@@ -870,6 +889,37 @@ export function Bratify() {
               text preview
             </span>
           </div>
+        </div>
+
+        <div>
+          <h3 className="mb-2 text-sm font-bold">Style</h3>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Words per frame">
+            {[false, true].map((value) => (
+              <button
+                key={String(value)}
+                type="button"
+                onClick={() => setByPhrase(value)}
+                aria-pressed={byPhrase === value}
+                className={`rounded-md border px-4 py-2 text-sm ${byPhrase === value ? "border-primary bg-primary/15 text-primary" : "border-border"}`}
+              >
+                {value ? "Phrase by phrase" : "Word by word"}
+              </button>
+            ))}
+          </div>
+          <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={pump} onChange={(e) => setPump(e.target.checked)} />
+            Pump the text on each change
+          </label>
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={flip} onChange={(e) => setFlip(e.target.checked)} />
+            Flip white and black on each change
+          </label>
+          {flip && (
+            <p className="text-xs text-muted-foreground">
+              This replaces the background colour and flashes fast. Skip it if flashing bothers you
+              or your viewers.
+            </p>
+          )}
         </div>
 
         <div>

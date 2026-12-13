@@ -365,6 +365,28 @@ describe("word start, middle and end", () => {
   });
 });
 
+describe("brat styles", () => {
+  const word = (text: string, start: number) => ({ text, start, end: start + 0.3 });
+
+  it("groups words by lyric line, long pause and six words", async () => {
+    const { phraseCues } = await import("./bratify");
+    const line = [word("so", 0), word("i", 0.3), word("go", 0.6), word("now", 0.9), word("wait", 4)];
+    expect(phraseCues(line, "So I\ngo now wait").map((c) => [c.text, c.start, c.end])).toEqual([
+      ["so i", 0, 0.6],
+      ["go now", 0.6, 1.2],
+      ["wait", 4, 4.3],
+    ]);
+    const long = "a b c d e f g".split(" ").map((t, i) => word(t, i * 0.3));
+    expect(phraseCues(long, "a b c d e f g").map((c) => c.text)).toEqual(["a b c d e f", "g"]);
+  });
+
+  it("alternates black and white per word, holding through gaps and repeats", async () => {
+    const { cuesToPopSegments, flipBackground } = await import("./bratify");
+    const shown = cuesToPopSegments([word("no", 1), word("no", 1.3)], 3).map((s) => flipBackground(s.index ?? 0));
+    expect(shown).toEqual(["#FFFFFF", "#FFFFFF", "#FFFFFF", "#000000", "#000000", "#000000"]);
+  });
+});
+
 describe("tap to sync", () => {
   it("starts each word at its tap and never holds through a long wait", () => {
     const cues = tappedCues(["one", "two", "three", "four"], [1, 1.5, 6], 10);
