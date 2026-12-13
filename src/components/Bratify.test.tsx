@@ -216,8 +216,15 @@ describe("Bratify", () => {
     const pad = await screen.findByRole("button", { name: "Tap when you hear: one" });
     now = 1;
     fireEvent.keyDown(pad, { key: " " });
+    now = 1.6;
+    fireEvent.keyUp(pad, { key: " " });
     now = 2;
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Tap when you hear: two" }));
+    const second = screen.getByRole("button", { name: "Tap when you hear: two" });
+    fireEvent.pointerDown(second);
+    // The last word is still being held: nothing finishes until it is let go.
+    expect(screen.queryByText(/Timed by your taps/)).not.toBeInTheDocument();
+    now = 2.8;
+    fireEvent.pointerUp(second);
     expect(screen.getByText("Timed by your taps: 2 of 2 words.")).toBeInTheDocument();
   });
 

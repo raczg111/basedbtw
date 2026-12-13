@@ -29,6 +29,7 @@ import {
   cueObjectAt,
   cuesToPopSegments,
   flipBackground,
+  holdCues,
   phraseCues,
   popAt,
   detectBeats,
@@ -45,6 +46,9 @@ import {
   type BratLength,
   type VocalAnalysis,
 } from "@/lib/bratify";
+
+/** Held at least this long (song seconds), a tap counts as "keep the word up until I let go". */
+const HOLD_SECONDS = 0.2;
 
 const fmt = (seconds: number) => {
   if (!isFinite(seconds) || seconds < 0) return "0:00";
@@ -116,7 +120,15 @@ export function Bratify() {
   const [aligning, setAligning] = useState(false);
   const [aiUsed, setAiUsed] = useState(false);
   const [aiNote, setAiNote] = useState("");
-  const [tap, setTap] = useState<{ words: string[]; times: number[] } | null>(null);
+  const [tap, setTap] = useState<{
+    words: string[];
+    times: number[];
+    ends: (number | undefined)[];
+    down: boolean;
+  } | null>(null);
+  const [build, setBuild] = useState(true);
+  const [stay, setStay] = useState(0);
+  const [forever, setForever] = useState(false);
   const [slow, setSlow] = useState(true);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -209,8 +221,9 @@ export function Bratify() {
   const timed = useMemo(() => shiftCues(cues, nudge), [cues, nudge]);
   const shown = useMemo(() => {
     const words = normalizeCues(timed, clip);
-    return byPhrase ? phraseCues(words, clipLyrics) : words;
-  }, [timed, clip, byPhrase, clipLyrics]);
+    const grouped = byPhrase ? phraseCues(words, clipLyrics, build) : words;
+    return holdCues(grouped, forever ? Infinity : stay / 1000, clip);
+  }, [timed, clip, byPhrase, build, stay, forever, clipLyrics]);
   const segments = useMemo(() => cuesToPopSegments(shown, clip), [shown, clip]);
   const relative = Math.max(0, Math.min(clip, time - start));
   const activeCue = cueObjectAt(shown, relative);
@@ -218,6 +231,7 @@ export function Bratify() {
     ? flipBackground(shown.filter((cue) => cue.start <= relative).length - 1)
     : background;
   const activeText = activeCue?.text ?? "";
+  const activeFull = activeCue?.full;
   // Eighths keep the preview repainting only while a word is actually hitting.
   const pop = pump && activeCue ? Math.round(popAt(activeCue, relative) * 8) / 8 : 0;
 
@@ -241,20 +255,21 @@ export function Bratify() {
     if (!canvas || !ctx) return;
     paintBratFrame(ctx, {
       text: activeText,
+      full: activeFull,
       background: frameColour,
       width: canvas.width,
       height: canvas.height,
       blur,
       pop,
     });
-  }, [activeText, pop, frameColour, blur, size]);
+  }, [activeText, activeFull, pop, frameColour, blur, size]);
 
   useEffect(() => {
     exportVersion.current += 1;
     setReady(null);
     setProgress(0);
     setError("");
-  }, [source, lyrics, lrc, start, clip, aspect, background, blur, nudge, cues, byPhrase, pump, flip]);
+  }, [source, lyrics, lrc, start, clip, aspect, background, blur, nudge, cues, byPhrase, build, stay, forever, pump, flip]);
 
   useEffect(
     () => () => {
@@ -354,9 +369,9 @@ export function Bratify() {
   };
 
   /** Tapped times replace whatever was there, and no automatic pass may overwrite them. */
-  const finishTapping = (words: string[], times: number[]) => {
+  const finishTapping = (words: string[], times: number[], ends: (number | undefined)[]) => {
     stopTapping();
-    const next = tappedCues(words, times, clip);
+    const next = tappedCues(words, times, clip, ends);
     if (!next.length) return;
     aiKey.current = aiKeyValue;
     aiCues.current = next;
@@ -376,7 +391,7 @@ export function Bratify() {
     await ensureGraph()?.ctx.resume();
     element.currentTime = start;
     element.playbackRate = slow ? 0.5 : 1;
-    setTap({ words: lyricWords(clipLyrics), times: [] });
+    setTap({ words: lyricWords(clipLyrics), times: [], ends: [], down: false });
     await element.play();
   };
 
@@ -386,9 +401,19 @@ export function Bratify() {
     const at = element.currentTime - start;
     // Taps only count while the clip is playing, and two can't share a moment.
     if (element.paused || at < 0 || at >= clip || at <= (tap.times.at(-1) ?? -1) + 0.03) return;
-    const times = [...tap.times, at];
-    if (times.length === tap.words.length) finishTapping(tap.words, times);
-    else setTap({ words: tap.words, times });
+    setTap({ ...tap, times: [...tap.times, at], down: true });
+  };
+
+  const releaseWord = () => {
+    const element = audio.current;
+    if (!tap?.down || !element) return;
+    const at = Math.min(clip, element.currentTime - start);
+    const last = tap.times.length - 1;
+    const ends = [...tap.ends];
+    if (at - tap.times[last]! >= HOLD_SECONDS) ends[last] = at;
+    // Finish on the release, not the press, so the last word can be held too.
+    if (tap.times.length === tap.words.length) finishTapping(tap.words, tap.times, ends);
+    else setTap({ ...tap, ends, down: false });
   };
 
   // A new song, clip or lyrics makes half-finished taps meaningless.
@@ -571,6 +596,7 @@ export function Bratify() {
         if (!segment) continue;
         paintBratFrame(ctx, {
           text: segment.text,
+          full: segment.full,
           background: flip ? flipBackground(segment.index ?? 0) : background,
           width,
           height,
@@ -687,8 +713,19 @@ export function Bratify() {
             <Button
               autoFocus
               className="h-24 w-full touch-manipulation text-2xl"
-              aria-label={`Tap when you hear: ${tap.words[tap.times.length] ?? ""}`}
-              onPointerDown={tapWord}
+              aria-label={`Tap when you hear: ${tap.words[tap.times.length - (tap.down ? 1 : 0)] ?? ""}`}
+              onPointerDown={(event) => {
+                // Capture, so letting go outside the button still ends the word.
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+                tapWord();
+              }}
+              onPointerUp={releaseWord}
+              onPointerCancel={releaseWord}
+              onKeyUp={(event) => {
+                if (event.key !== " " && event.key !== "Enter") return;
+                event.preventDefault();
+                releaseWord();
+              }}
               onKeyDown={(event) => {
                 if (event.key !== " " && event.key !== "Enter") return;
                 event.preventDefault();
@@ -696,17 +733,25 @@ export function Bratify() {
               }}
               // Screen readers only send a click; pointer and keys are handled above.
               onClick={(event) => {
-                if (event.detail === 0) tapWord();
+                if (event.detail === 0) {
+                  // No release follows a click, so only the last word needs finishing here.
+                  const element = audio.current;
+                  if (!element || element.paused) return;
+                  if (tap.times.length + 1 < tap.words.length) return tapWord();
+                  finishTapping(tap.words, [...tap.times, element.currentTime - start], tap.ends);
+                }
               }}
             >
-              {tap.words[tap.times.length]}
+              {tap.words[tap.times.length - (tap.down ? 1 : 0)]}
+              {tap.down && <span className="sr-only"> (holding)</span>}
             </Button>
             <p className="text-xs text-muted-foreground" aria-live="polite">
-              Tap (or press Space) the moment each word is sung. {tap.times.length} of{" "}
+              Tap (or press Space) the moment each word is sung. Hold it to keep the word up while
+              it is sung. {tap.times.length} of{" "}
               {tap.words.length} done.
             </p>
             <div className="flex gap-2">
-              <Button size="sm" onClick={() => finishTapping(tap.words, tap.times)}>
+              <Button size="sm" onClick={() => finishTapping(tap.words, tap.times, tap.ends)}>
                 Done
               </Button>
               <Button size="sm" variant="ghost" onClick={stopTapping}>
@@ -906,7 +951,20 @@ export function Bratify() {
               </button>
             ))}
           </div>
-          <label className="mt-2 flex min-h-11 items-center gap-2 text-sm">
+          {byPhrase && (
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" checked={build} onChange={(e) => setBuild(e.target.checked)} />
+              Build the phrase up word by word
+            </label>
+          )}
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="checkbox" checked={forever} onChange={(e) => setForever(e.target.checked)} />
+            Keep words up until the next one
+          </label>
+          {!forever && (
+            <Slider label="Stay after sung" value={stay} set={setStay} min={0} max={3000} unit="ms" />
+          )}
+          <label className="flex min-h-11 items-center gap-2 text-sm">
             <input type="checkbox" checked={pump} onChange={(e) => setPump(e.target.checked)} />
             Pump the text on each change
           </label>

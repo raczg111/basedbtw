@@ -3,40 +3,61 @@ export const BRAT_LENGTHS = [15, 30] as const;
 export type BratLength = (typeof BRAT_LENGTHS)[number];
 
 /** `mid` is the loudest part of the word (the vowel), between `start` and `end`. */
-export type BratCue = { text: string; start: number; end: number; mid?: number };
+/** `full` is the whole phrase while it is still building up, so the layout doesn't jump. */
+export type BratCue = { text: string; start: number; end: number; mid?: number; full?: string };
 /** `pop` (0..1) is how hard the word is hitting in this frame: 1 on the attack, a lighter accent on the middle. */
 /** `index` counts the words or phrases shown so far (-1 before the first), so colours can alternate. */
-export type BratSegment = { text: string; duration: number; pop?: number; index?: number };
+export type BratSegment = {
+  text: string;
+  duration: number;
+  pop?: number;
+  index?: number;
+  full?: string;
+};
 
 const PHRASE_WORDS = 6;
 const PHRASE_PAUSE = 2;
 
-/** Group word cues into one cue per phrase: a lyric line, cut early at a long pause or after six words. */
-export function phraseCues(words: BratCue[], lyrics: string): BratCue[] {
+/**
+ * Group word cues into phrases: a lyric line, cut early at a long pause or after six words. With
+ * `build`, each word adds to the phrase on screen; `full` keeps every word in its final place.
+ */
+export function phraseCues(words: BratCue[], lyrics: string, build = false): BratCue[] {
   const typed = lyrics.split("\n").flatMap((line) => {
     const parts = lyricWords(line);
     return parts.map((text, i) => ({ text, lineEnd: i === parts.length - 1 }));
   });
-  const out: BratCue[] = [];
+  const groups: BratCue[][] = [];
   let next = 0,
-    count = 0,
     closed = true;
   for (const cue of words) {
-    const last = out[out.length - 1];
-    if (!last || closed || count >= PHRASE_WORDS || cue.start - last.end >= PHRASE_PAUSE) {
-      out.push({ text: cue.text, start: cue.start, end: cue.end });
-      count = 1;
-    } else {
-      last.text += ` ${cue.text}`;
-      last.end = cue.end;
-      count++;
-    }
+    const group = groups.at(-1);
+    const last = group?.at(-1);
+    if (!group || !last || closed || group.length >= PHRASE_WORDS || cue.start - last.end >= PHRASE_PAUSE)
+      groups.push([cue]);
+    else group.push(cue);
     // Look only a few words ahead, so one word the timing skipped doesn't lose the line breaks.
     const found = typed.findIndex((w, i) => i >= next && i < next + 4 && w.text === cue.text);
     closed = typed[found]?.lineEnd ?? false;
     if (found >= 0) next = found + 1;
   }
-  return out;
+  return groups.flatMap((group) => {
+    const texts = group.map((c) => c.text);
+    const full = texts.join(" ");
+    if (!build) return [{ text: full, start: group[0]!.start, end: group.at(-1)!.end }];
+    return group.map((c, i) => ({
+      ...c,
+      text: texts.slice(0, i + 1).join(" "),
+      full,
+      end: group[i + 1]?.start ?? c.end,
+    }));
+  });
+}
+
+/** Keep each cue up for `seconds` after it ends (Infinity: until the next one), never over the next. */
+export function holdCues(cues: BratCue[], seconds: number, length: number): BratCue[] {
+  if (!seconds) return cues;
+  return cues.map((c, i) => ({ ...c, end: Math.min(cues[i + 1]?.start ?? length, c.end + seconds) }));
 }
 
 /** Black on white, then white on black, and so on with every word or phrase. */
@@ -92,15 +113,21 @@ export function lyricWords(lyrics: string) {
 }
 
 /**
- * Cues from the user's own taps: each word starts when it was tapped and stays until the next
- * one, or for a moment when the next tap is far off. Untapped words are left out.
+ * Cues from the user's own taps: each word starts when it was tapped. A held tap ends at its
+ * release (`ends`); otherwise the word stays until the next one, or for a moment when that is far
+ * off. Untapped words are left out.
  */
-export function tappedCues(words: string[], times: number[], length: number): BratCue[] {
+export function tappedCues(
+  words: string[],
+  times: number[],
+  length: number,
+  ends: (number | undefined)[] = [],
+): BratCue[] {
   return normalizeCues(
     times.map((start, i) => ({
       text: words[i] ?? "",
       start,
-      end: Math.min(times[i + 1] ?? length, start + 1.2),
+      end: Math.min(times[i + 1] ?? length, ends[i] ?? start + 1.2),
     })),
     length,
   );
@@ -114,6 +141,7 @@ export function normalizeCues(cues: BratCue[], length: number): BratCue[] {
       start: Math.max(0, Math.min(length, c.start)),
       end: Math.max(0, Math.min(length, c.end)),
       ...(typeof c.mid === "number" ? { mid: Math.max(0, Math.min(length, c.mid)) } : {}),
+      ...(c.full ? { full: c.full } : {}),
     }))
     .filter((c) => c.text && c.end > c.start)
     .sort((a, b) => a.start - b.start);
@@ -570,12 +598,12 @@ export function popAt(cue: Pick<BratCue, "start" | "end" | "mid">, time: number)
 export function cuesToPopSegments(cues: BratCue[], length: number): BratSegment[] {
   const out: BratSegment[] = [];
   let index = -1;
-  const push = (text: string, duration: number, pop: number) => {
+  const push = (text: string, duration: number, pop: number, full?: string) => {
     if (duration < 0.012) return;
     const last = out[out.length - 1];
     if (last && last.text === text && last.index === index && (last.pop ?? 0) === pop)
       last.duration += duration;
-    else out.push({ text, duration, pop, index });
+    else out.push({ text, duration, pop, index, ...(full ? { full } : {}) });
   };
   let t = 0;
   for (const c of normalizeCues(cues, length)) {
@@ -583,18 +611,18 @@ export function cuesToPopSegments(cues: BratCue[], length: number): BratSegment[
     const dur = c.end - c.start;
     const attack = Math.min(ATTACK, dur * 0.4);
     index++;
-    push(c.text, attack, 1);
+    push(c.text, attack, 1, c.full);
     if (
       dur >= 0.5 &&
       c.mid !== undefined &&
       c.mid - ACCENT / 2 > c.start + attack &&
       c.mid + ACCENT / 2 < c.end
     ) {
-      push(c.text, c.mid - ACCENT / 2 - (c.start + attack), 0);
-      push(c.text, ACCENT, 0.55);
-      push(c.text, c.end - (c.mid + ACCENT / 2), 0);
+      push(c.text, c.mid - ACCENT / 2 - (c.start + attack), 0, c.full);
+      push(c.text, ACCENT, 0.55, c.full);
+      push(c.text, c.end - (c.mid + ACCENT / 2), 0, c.full);
     } else {
-      push(c.text, dur - attack, 0);
+      push(c.text, dur - attack, 0, c.full);
     }
     t = c.end;
   }
@@ -718,6 +746,8 @@ export type BratFrame = {
   width: number;
   height: number;
   textColor?: string;
+  /** The whole phrase: lay it out, but draw only as many words as `text` has. */
+  full?: string | undefined;
   /** Album-cover softness. 0 keeps the text sharp. */
   blur?: number;
   maxLines?: number;
@@ -744,7 +774,8 @@ export function paintBratFrame(ctx: CanvasRenderingContext2D, frame: BratFrame) 
     };
     const options: { maxLines?: number } = {};
     if (frame.maxLines !== undefined) options.maxLines = frame.maxLines;
-    const layout = fitBratLayout(text, width, height, measure, options);
+    const full = frame.full ? lyricWords(frame.full).join(" ") : "";
+    const layout = fitBratLayout(full || text, width, height, measure, options);
     if (layout.fontSize > 0) {
       const spacing = ctx as LetterSpacingContext;
       try {
@@ -766,7 +797,18 @@ export function paintBratFrame(ctx: CanvasRenderingContext2D, frame: BratFrame) 
       ctx.font = `400 ${layout.fontSize}px ${BRAT_FONT}`;
       const step = layout.fontSize * layout.lineHeight;
       const first = height / 2 - (layout.lines.length * step) / 2 + step / 2;
-      layout.lines.forEach((line, index) => ctx.fillText(line, width / 2, first + index * step));
+      let left = text.split(" ").length;
+      layout.lines.forEach((line, index) => {
+        const y = first + index * step;
+        if (!full) return ctx.fillText(line, width / 2, y);
+        // Start where the finished line will start, so words already up don't move.
+        const words = line.split(" ");
+        const visible = words.slice(0, Math.max(0, left)).join(" ");
+        left -= words.length;
+        if (!visible) return;
+        ctx.textAlign = "left";
+        ctx.fillText(visible, width / 2 - ctx.measureText(line).width / 2, y);
+      });
       try {
         spacing.letterSpacing = "0px";
       } catch {

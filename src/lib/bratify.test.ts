@@ -380,6 +380,35 @@ describe("brat styles", () => {
     expect(phraseCues(long, "a b c d e f g").map((c) => c.text)).toEqual(["a b c d e f", "g"]);
   });
 
+  it("builds a phrase up word by word and keeps the full phrase for layout", async () => {
+    const { phraseCues, cuesToPopSegments } = await import("./bratify");
+    const cues = phraseCues([word("so", 0), word("i", 0.5), word("go", 1)], "so i\ngo", true);
+    expect(cues.map((c) => [c.text, c.full, c.start, c.end])).toEqual([
+      ["so", "so i", 0, 0.5],
+      ["so i", "so i", 0.5, 0.8],
+      ["go", "go", 1, 1.3],
+    ]);
+    expect(cuesToPopSegments(cues, 2).find((s) => s.text === "so")?.full).toBe("so i");
+  });
+
+  it("holds words longer without ever covering the next one", async () => {
+    const { holdCues } = await import("./bratify");
+    const ends = (seconds: number) =>
+      holdCues([word("a", 0), word("b", 1)], seconds, 5).map((c) => c.end);
+    expect(ends(0)).toEqual([0.3, 1.3]);
+    expect(ends(0.2)).toEqual([0.5, 1.5]);
+    expect(ends(Infinity)).toEqual([1, 5]);
+  });
+
+  it("keeps a held tap up until its release, but not past the next word", () => {
+    const cues = tappedCues(["a", "b", "c"], [1, 4, 5], 10, [3, 6]);
+    expect(cues.map((c) => [c.start, c.end])).toEqual([
+      [1, 3],
+      [4, 5],
+      [5, 6.2],
+    ]);
+  });
+
   it("alternates black and white per word, holding through gaps and repeats", async () => {
     const { cuesToPopSegments, flipBackground } = await import("./bratify");
     const shown = cuesToPopSegments([word("no", 1), word("no", 1.3)], 3).map((s) => flipBackground(s.index ?? 0));
