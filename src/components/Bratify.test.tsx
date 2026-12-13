@@ -227,10 +227,27 @@ describe("Bratify", () => {
       { id: 1, trackName: "Found", artistName: "Band", duration: 200, plainLyrics: "la la", syncedLyrics: "" },
     ]))));
     render(<Bratify />);
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "found band" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search for a song's lyrics" }), { target: { value: "found band" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Search" })[1]!);
     fireEvent.click(await screen.findByRole("button", { name: /Found/ }));
     expect(screen.getByRole("textbox", { name: "Lyrics" })).toHaveValue("la la");
+  });
+
+  it("loads a searched song and its lyrics without any upload", async () => {
+    alignBratLyrics.mockResolvedValue({ ai: false, cues: [] });
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      if (input.includes("lrclib")) return new Response(JSON.stringify([
+        { id: 1, trackName: "Tune", artistName: "Band", duration: songSeconds, plainLyrics: "la la" },
+      ]));
+      if (input.includes("/stream")) return new Response("audio");
+      return new Response(JSON.stringify({ data: [{ id: "a1", title: "Tune", duration: songSeconds, user: { name: "Band" } }] }));
+    }));
+    render(<Bratify />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search for a song" }), { target: { value: "tune" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Search" })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /Tune/ }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Lyrics" })).toHaveValue("la la"));
+    expect(screen.getByText(/Loaded: Band - Tune.mp3/)).toBeInTheDocument();
   });
 
   it("imports an LRC pasted into the lyrics box and only uses the lines inside the clip", async () => {
