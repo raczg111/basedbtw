@@ -225,7 +225,14 @@ export function Bratify() {
     }
   }, [sync, aiKeyValue]);
 
-  const timed = useMemo(() => shiftCues(cues, nudge), [cues, nudge]);
+  // While tapping, the video shows the taps so far; a word still held stays up.
+  const tapped = useMemo(() => {
+    if (!tap) return null;
+    const ends = [...tap.ends];
+    if (tap.down) ends[tap.times.length - 1] = clip;
+    return tappedCues(tap.words, tap.times, clip, ends);
+  }, [tap, clip]);
+  const timed = useMemo(() => shiftCues(tapped ?? cues, nudge), [tapped, cues, nudge]);
   const shown = useMemo(() => {
     const words = normalizeCues(timed, clip);
     const grouped = byPhrase ? phraseCues(words, clipLyrics, build) : words;
@@ -778,58 +785,6 @@ export function Bratify() {
             Half speed
           </label>
         </div>
-        {tap && (
-          <div className="space-y-2 rounded-lg border border-primary bg-primary/10 p-3">
-            <Button
-              autoFocus
-              className="h-24 w-full touch-manipulation text-2xl"
-              aria-label={`Tap when you hear: ${tap.words[tap.times.length - (tap.down ? 1 : 0)] ?? ""}`}
-              onPointerDown={(event) => {
-                // Capture, so letting go outside the button still ends the word.
-                event.currentTarget.setPointerCapture?.(event.pointerId);
-                tapWord();
-              }}
-              onPointerUp={releaseWord}
-              onPointerCancel={releaseWord}
-              onKeyUp={(event) => {
-                if (event.key !== " " && event.key !== "Enter") return;
-                event.preventDefault();
-                releaseWord();
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== " " && event.key !== "Enter") return;
-                event.preventDefault();
-                if (!event.repeat) tapWord();
-              }}
-              // Screen readers only send a click; pointer and keys are handled above.
-              onClick={(event) => {
-                if (event.detail === 0) {
-                  // No release follows a click, so only the last word needs finishing here.
-                  const element = audio.current;
-                  if (!element || element.paused) return;
-                  if (tap.times.length + 1 < tap.words.length) return tapWord();
-                  finishTapping(tap.words, [...tap.times, element.currentTime - start], tap.ends);
-                }
-              }}
-            >
-              {tap.words[tap.times.length - (tap.down ? 1 : 0)]}
-              {tap.down && <span className="sr-only"> (holding)</span>}
-            </Button>
-            <p className="text-xs text-muted-foreground" aria-live="polite">
-              Tap (or press Space) the moment each word is sung. Hold it to keep the word up while
-              it is sung. {tap.times.length} of{" "}
-              {tap.words.length} done.
-            </p>
-            <div className="flex gap-2">
-              <Button size="sm" onClick={() => finishTapping(tap.words, tap.times, tap.ends)}>
-                Done
-              </Button>
-              <Button size="sm" variant="ghost" onClick={stopTapping}>
-                Cancel
-              </Button>
-            </div>
-          </div>
-        )}
         <SongSearch fileName={source?.name ?? ""} songSeconds={duration} onPick={pickSong} />
         <Textarea
           value={lyrics}
@@ -919,7 +874,7 @@ export function Bratify() {
         aria-label="Brat preview"
       >
         <div
-          className="mx-auto w-full"
+          className="relative mx-auto w-full"
           style={{ maxWidth: aspect === "vertical" ? 300 : aspect === "square" ? 420 : 640 }}
         >
           <canvas
@@ -929,6 +884,63 @@ export function Bratify() {
             role="img"
             aria-label="Brat lyric video preview"
           />
+          {tap && (
+            <>
+              {/* The whole video is the tap pad, so the eyes never leave it. */}
+              <Button
+                autoFocus
+                variant="ghost"
+                className="absolute inset-0 h-full w-full touch-none items-end whitespace-normal p-2 hover:bg-transparent"
+                aria-label={`Tap when you hear: ${tap.words[tap.times.length - (tap.down ? 1 : 0)] ?? ""}`}
+                onPointerDown={(event) => {
+                  // Capture, so letting go outside the button still ends the word.
+                  event.currentTarget.setPointerCapture?.(event.pointerId);
+                  tapWord();
+                }}
+                onPointerUp={releaseWord}
+                onPointerCancel={releaseWord}
+                onKeyUp={(event) => {
+                  if (event.key !== " " && event.key !== "Enter") return;
+                  event.preventDefault();
+                  releaseWord();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== " " && event.key !== "Enter") return;
+                  event.preventDefault();
+                  if (!event.repeat) tapWord();
+                }}
+                // Screen readers only send a click; pointer and keys are handled above.
+                onClick={(event) => {
+                  if (event.detail === 0) {
+                    // No release follows a click, so only the last word needs finishing here.
+                    const element = audio.current;
+                    if (!element || element.paused) return;
+                    if (tap.times.length + 1 < tap.words.length) return tapWord();
+                    finishTapping(tap.words, [...tap.times, element.currentTime - start], tap.ends);
+                  }
+                }}
+              >
+                <span className="pointer-events-none flex flex-col items-center rounded-lg bg-black/70 px-4 py-2 text-white">
+                  <span className="text-xl font-bold">
+                    {tap.words[tap.times.length - (tap.down ? 1 : 0)]}
+                    {tap.down && <span className="sr-only"> (holding)</span>}
+                  </span>
+                  <span className="text-xs font-normal" aria-live="polite">
+                    Tap or press Space, hold to keep it up. {tap.times.length} of {tap.words.length}{" "}
+                    done.
+                  </span>
+                </span>
+              </Button>
+              <div className="absolute right-2 top-2 flex gap-1">
+                <Button size="sm" onClick={() => finishTapping(tap.words, tap.times, tap.ends)}>
+                  Done
+                </Button>
+                <Button size="sm" variant="secondary" onClick={stopTapping}>
+                  Cancel
+                </Button>
+              </div>
+            </>
+          )}
         </div>
         <div className="flex items-center gap-3">
           <button
@@ -1169,7 +1181,7 @@ export function Bratify() {
         <div className="flex flex-wrap items-center gap-3">
           <Button
             onClick={() => void save()}
-            disabled={!source || !shown.length || busy || analyzing || Boolean(typing)}
+            disabled={!source || !shown.length || busy || analyzing || Boolean(tap || typing)}
             className="font-bold"
           >
             {busy ? "Making brat video…" : "Make brat video"}
